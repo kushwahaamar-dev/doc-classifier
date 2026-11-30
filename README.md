@@ -111,7 +111,7 @@ pip install -r requirements.txt
 The `.env` file is already configured with your API keys:
 
 ```env
-GEMINI_API_KEY=your_gemini_api_key
+GEMINI_API_KEY=your_gemini_api_key_here
 SOLANA_CLUSTER_URL=https://api.devnet.solana.com
 ```
 

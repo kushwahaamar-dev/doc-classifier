@@ -271,7 +271,23 @@ class EnhancedGeminiClassifier:
         # Decision threshold: 0.75 = 75% confidence in auto-approval
         auto_approval_threshold = 0.75
 
-        if auto_approval_score >= auto_approval_threshold:
+        # Fail-closed guardrails: never auto-approve UNSAFE, check errors, invalid labels,
+        # sub-threshold confidence, or unsafe validation results.
+        hard_escalation_reasons = []
+        if category == 'UNSAFE' or not safety_result.get('is_safe', False):
+            hard_escalation_reasons.append("unsafe content requires mandatory human escalation")
+        if category not in Config.CATEGORIES:
+            hard_escalation_reasons.append(f"invalid category {category!r}")
+        if classification_result.get('check_error'):
+            hard_escalation_reasons.append("upstream classification check error")
+        if confidence < Config.CONFIDENCE_THRESHOLD:
+            hard_escalation_reasons.append(
+                f"confidence {confidence:.1%} below threshold {Config.CONFIDENCE_THRESHOLD:.1%}"
+            )
+        if Config.DUAL_VALIDATION_ENABLED and not has_consensus:
+            hard_escalation_reasons.append("dual validation did not reach consensus")
+
+        if not hard_escalation_reasons and auto_approval_score >= auto_approval_threshold:
             status = 'AUTO_APPROVED'
             reasoning = (
                 f"High confidence classification ({confidence:.1%}) with "
@@ -281,9 +297,10 @@ class EnhancedGeminiClassifier:
             )
         else:
             status = 'REQUIRES_REVIEW'
+            extra = f" Escalation reasons: {'; '.join(hard_escalation_reasons)}." if hard_escalation_reasons else ""
             reasoning = (
-                f"Auto-approval score {auto_approval_score:.1%} below threshold {auto_approval_threshold:.1%}. "
-                f"Factors: confidence={confidence:.1%}, consensus={has_consensus}, "
+                f"Auto-approval score {auto_approval_score:.1%} below threshold {auto_approval_threshold:.1%}."
+                f"{extra} Factors: confidence={confidence:.1%}, consensus={has_consensus}, "
                 f"precision={precision:.1%}, safety={safety_result['safety_score']:.1%}"
             )
 

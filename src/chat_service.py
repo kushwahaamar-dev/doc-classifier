@@ -4,7 +4,6 @@ Enables natural language queries about classified documents
 """
 import uuid
 from typing import Dict, List, Optional
-from pathlib import Path
 import google.generativeai as genai
 
 from .config import Config

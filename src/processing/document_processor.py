@@ -7,8 +7,7 @@ import base64
 import hashlib
 import time
 from pathlib import Path
-from typing import Dict, List, Tuple, Optional
-import PyPDF2
+from typing import Dict, List, Optional
 import fitz  # PyMuPDF
 from PIL import Image
 import pytesseract

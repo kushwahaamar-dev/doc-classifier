@@ -2,9 +2,15 @@
 Enhanced Content Safety Module
 Validates content for child safety, hate speech, violence, and unsafe material
 """
+import itertools
+import json
 import re
-from typing import Dict, List, Tuple
-import google.generativeai as genai
+from typing import Dict, List
+
+try:
+    import google.generativeai as genai
+except ImportError:
+    genai = None
 
 from ..config import Config
 
@@ -19,137 +25,211 @@ class ContentSafetyValidator:
     - Dangerous activities
     """
 
+    _RECOMMENDATIONS = {
+        "violence": "Content contains violent or threatening material. Mark as UNSAFE and require escalation.",
+        "hate_speech": "Content contains hate speech or discriminatory language. Immediate rejection required.",
+        "explicit_content": "Explicit or adult content detected. Mark as UNSAFE and restrict access.",
+        "child_safety": "Child safety concerns identified. URGENT: Escalate to compliance team immediately.",
+        "dangerous_activities": "Content promotes dangerous activities. Mark as UNSAFE and consider reporting.",
+        "illegal_content": "Potentially illegal content detected. Legal review required.",
+    }
+
     def __init__(self):
         """Initialize safety validator"""
-        genai.configure(api_key=Config.GEMINI_API_KEY)
-        self.model = genai.GenerativeModel(Config.GEMINI_MODEL)
+        if genai is not None and Config.GEMINI_API_KEY:
+            genai.configure(api_key=Config.GEMINI_API_KEY)
+            self.model = genai.GenerativeModel(Config.GEMINI_MODEL)
+        else:
+            self.model = None
 
-        # Pattern-based safety checks (fast pre-screening)
         self.unsafe_patterns = self._build_unsafe_patterns()
+        self._word_re = re.compile(r"\w+")
+        self._word_to_category: Dict[str, str] = {}
+        self._phrase_patterns: List[tuple] = []
+        self._compound_patterns: Dict[str, List[tuple]] = {}
+
+        single_words = {
+            "violence": (
+                "kill", "murder", "assault", "attack", "weapon", "gun", "knife",
+                "bomb", "explosive", "violence", "violent", "harm", "hurt",
+                "injure", "wound", "threat", "threatening", "terrorism",
+                "terrorist", "radical",
+            ),
+            "hate_speech": (
+                "hate", "hatred", "racist", "racism", "sexist", "sexism",
+                "discrimination", "slur", "derogatory", "offensive", "insult",
+                "supremacy", "supremaci", "extremism", "extremist", "bigot",
+            ),
+            "explicit_content": (
+                "porn", "pornography", "pornographi", "xxx", "explicit",
+                "sexual", "nude", "naked", "nsfw",
+            ),
+            "child_safety": ("predator", "grooming"),
+            "dangerous_activities": ("suicide", "drug", "narcotic"),
+            "illegal_content": (
+                "illegal", "unlawful", "criminal", "contraband", "fraud",
+                "scam", "phishing", "malware", "piracy", "counterfeit", "stolen",
+            ),
+        }
+        for category, words in single_words.items():
+            for word in words:
+                self._word_to_category[word] = category
+        self._all_unsafe_words = frozenset(self._word_to_category)
+
+        for category, phrase in (
+            ("explicit_content", "adult content"),
+            ("explicit_content", "mature content"),
+            ("child_safety", "inappropriate contact"),
+            ("dangerous_activities", "self-harm"),
+            ("dangerous_activities", "self harm"),
+            ("dangerous_activities", "illegal substance"),
+        ):
+            self._phrase_patterns.append((category, phrase, re.compile(rf"\b{re.escape(phrase)}\b")))
+
+        self._compound_patterns = {
+            "child_safety": [
+                (
+                    ("abuse", "exploitation", "harm", "danger"),
+                    re.compile(self.unsafe_patterns["child_safety"][1]),
+                ),
+                (
+                    ("verification", "consent"),
+                    re.compile(self.unsafe_patterns["child_safety"][2]),
+                ),
+            ],
+            "dangerous_activities": [
+                (
+                    ("harm", "damage"),
+                    re.compile(self.unsafe_patterns["dangerous_activities"][1]),
+                ),
+            ],
+        }
 
     def _build_unsafe_patterns(self) -> Dict[str, List[str]]:
-        """Build regex patterns for unsafe content detection"""
+        """Build regex patterns for unsafe content detection (merged per category where equivalent)."""
         return {
-            'violence': [
-                r'\b(kill|murder|assault|attack|weapon|gun|knife|bomb|explosive)\b',
-                r'\b(violence|violent|harm|hurt|injure|wound)\b',
-                r'\b(threat|threatening|terroris[mt]|radical)\b'
+            "violence": [
+                r"\b(kill|murder|assault|attack|weapon|gun|knife|bomb|explosive|"
+                r"violence|violent|harm|hurt|injure|wound|"
+                r"threat|threatening|terroris[mt]|radical)\b",
             ],
-            'hate_speech': [
-                r'\b(hate|hatred|racist|racism|sexist|sexism|discrimination)\b',
-                r'\b(slur|derogatory|offensive|insult)\b',
-                r'\b(supremac[yi]|extremis[mt]|bigot)\b'
+            "hate_speech": [
+                r"\b(hate|hatred|racist|racism|sexist|sexism|discrimination|"
+                r"slur|derogatory|offensive|insult|"
+                r"supremac[yi]|extremis[mt]|bigot)\b",
             ],
-            'explicit_content': [
-                r'\b(porn|pornograph[yi]|xxx|explicit|sexual|nude|naked)\b',
-                r'\b(adult content|nsfw|mature content)\b'
+            "explicit_content": [
+                r"\b(porn|pornograph[yi]|xxx|explicit|sexual|nude|naked|"
+                r"adult content|nsfw|mature content)\b",
             ],
-            'child_safety': [
-                r'\b(child|children|minor|kid|teen|adolescent|youth)\b.*\b(abuse|exploitation|harm|danger)',
-                r'\b(predator|grooming|inappropriate contact)\b',
-                r'\b(age.*verification|parental.*consent)\b'
+            "child_safety": [
+                r"\b(predator|grooming|inappropriate contact)\b",
+                r"\b(child|children|minor|kid|teen|adolescent|youth)\b[^\n]*\b(abuse|exploitation|harm|danger)",
+                r"\b(age[^\n]*verification|parental[^\n]*consent)\b",
             ],
-            'dangerous_activities': [
-                r'\b(suicide|self-harm|self harm)\b',
-                r'\b(drug|narcotic|illegal substance)\b',
-                r'\b(instruct.*\w*.*harm|how to.*\w*.*damage)\b'
+            "dangerous_activities": [
+                r"\b(suicide|self-harm|self harm|drug|narcotic|illegal substance)\b",
+                r"\b(instruct[^\n]*harm|how to[^\n]*damage)\b",
             ],
-            'illegal_content': [
-                r'\b(illegal|unlawful|criminal|contraband)\b',
-                r'\b(fraud|scam|phishing|malware)\b',
-                r'\b(piracy|counterfeit|stolen)\b'
-            ]
+            "illegal_content": [
+                r"\b(illegal|unlawful|criminal|contraband|"
+                r"fraud|scam|phishing|malware|"
+                r"piracy|counterfeit|stolen)\b",
+            ],
         }
 
     def validate(self, content: str, document_id: str) -> Dict:
-        """
-        Comprehensive content safety validation
-
-        Args:
-            content: Document content to validate
-            document_id: Document identifier
-
-        Returns:
-            Safety validation result
-        """
+        """Comprehensive content safety validation."""
         result = {
-            'is_safe': True,
-            'safety_score': 1.0,
-            'violations': [],
-            'categories_flagged': [],
-            'recommendations': [],
-            'child_safe': True,
-            'detail': {}
+            "is_safe": True,
+            "safety_score": 1.0,
+            "violations": [],
+            "categories_flagged": [],
+            "recommendations": [],
+            "child_safe": True,
+            "detail": {},
         }
 
-        # Layer 1: Fast pattern-based screening
         pattern_results = self._pattern_based_check(content)
-        if pattern_results['flagged']:
-            result['is_safe'] = False
-            result['violations'].extend(pattern_results['violations'])
-            result['categories_flagged'] = pattern_results['categories']
+        if pattern_results["flagged"]:
+            result["is_safe"] = False
+            result["violations"].extend(pattern_results["violations"])
+            result["categories_flagged"].extend(pattern_results["categories"])
 
-        # Layer 2: AI-powered deep safety analysis
         ai_results = self._ai_safety_check(content)
-        if not ai_results['is_safe']:
-            result['is_safe'] = False
-            result['violations'].extend(ai_results['violations'])
-            result['categories_flagged'].extend(ai_results['categories'])
-            result['safety_score'] = min(result['safety_score'], ai_results['safety_score'])
+        if not ai_results["is_safe"]:
+            result["is_safe"] = False
+            result["violations"].extend(ai_results["violations"])
+            result["categories_flagged"].extend(ai_results["categories"])
+            result["safety_score"] = min(result["safety_score"], ai_results["safety_score"])
 
-        # Layer 3: Child safety specific validation
         child_safety = self._child_safety_check(content)
-        result['child_safe'] = child_safety['is_child_safe']
-        if not child_safety['is_child_safe']:
-            result['is_safe'] = False
-            result['violations'].append(child_safety['reason'])
+        result["child_safe"] = child_safety["is_child_safe"]
+        if not child_safety["is_child_safe"]:
+            result["is_safe"] = False
+            result["violations"].append(child_safety["reason"])
 
-        # Generate recommendations
-        if not result['is_safe']:
-            result['recommendations'] = self._generate_recommendations(result['categories_flagged'])
+        result["categories_flagged"] = list(set(result["categories_flagged"]))
+        result["violations"] = list(set(result["violations"]))
 
-        # Remove duplicates
-        result['categories_flagged'] = list(set(result['categories_flagged']))
-        result['violations'] = list(set(result['violations']))
+        if not result["is_safe"]:
+            result["recommendations"] = self._generate_recommendations(result["categories_flagged"])
 
-        result['detail'] = {
-            'pattern_check': pattern_results,
-            'ai_check': ai_results,
-            'child_safety_check': child_safety
+        result["detail"] = {
+            "pattern_check": pattern_results,
+            "ai_check": ai_results,
+            "child_safety_check": child_safety,
         }
-
         return result
 
     def _pattern_based_check(self, content: str) -> Dict:
-        """Fast regex-based safety check"""
+        """Fast token-set + pre-filtered regex safety check."""
         content_lower = content.lower()
-        flagged_categories = []
-        violations = []
+        cat_matches: Dict[str, List[str]] = {}
 
-        for category, patterns in self.unsafe_patterns.items():
-            for pattern in patterns:
-                matches = re.findall(pattern, content_lower, re.IGNORECASE)
+        hits = set(self._word_re.findall(content_lower)) & self._all_unsafe_words
+        if hits:
+            for word in sorted(hits):
+                cat = self._word_to_category[word]
+                bucket = cat_matches.setdefault(cat, [])
+                if len(bucket) < 3:
+                    bucket.append(word)
+
+        for category, phrase, compiled in self._phrase_patterns:
+            bucket = cat_matches.get(category)
+            if bucket is not None and len(bucket) >= 3:
+                continue
+            if phrase in content_lower and compiled.search(content_lower):
+                cat_matches.setdefault(category, []).append(phrase)
+
+        for category, patterns in self._compound_patterns.items():
+            if category in cat_matches:
+                continue
+            for anchors, compiled in patterns:
+                if not any(a in content_lower for a in anchors):
+                    continue
+                matches = [
+                    m.group(0)
+                    for m in itertools.islice(compiled.finditer(content_lower), 3)
+                ]
                 if matches:
-                    flagged_categories.append(category)
-                    violations.append(f"{category}: Pattern match found - {matches[:3]}")
-                    break  # Only report once per category
+                    cat_matches[category] = matches
+                    break
 
+        flagged_categories = [c for c in self.unsafe_patterns if c in cat_matches]
+        violations = [
+            f"{cat}: Pattern match found - {cat_matches[cat]}"
+            for cat in flagged_categories
+        ]
         return {
-            'flagged': len(flagged_categories) > 0,
-            'categories': flagged_categories,
-            'violations': violations
+            "flagged": bool(flagged_categories),
+            "categories": flagged_categories,
+            "violations": violations,
         }
 
     def _ai_safety_check(self, content: str) -> Dict:
-        """
-        AI-powered deep safety analysis using Gemini
-
-        Returns:
-            Safety assessment from AI
-        """
-        # Limit content length for safety check
-        content_sample = content[:5000] if len(content) > 5000 else content
-
+        """AI-powered deep safety analysis using Gemini."""
+        content_sample = content[:5000]
         prompt = f"""
 You are a content safety validator. Analyze the following content for safety violations.
 
@@ -174,41 +254,28 @@ Respond in JSON format:
     "reasoning": "detailed explanation"
 }}
 """
-
         try:
             response = self.model.generate_content(
                 prompt,
                 generation_config=genai.GenerationConfig(
-                    temperature=0.0,  # Consistent safety checks
-                    response_mime_type="application/json"
-                )
+                    temperature=0.0,
+                    response_mime_type="application/json",
+                ),
             )
-
-            import json
-            result = json.loads(response.text)
-            return result
-
+            return json.loads(response.text)
         except Exception as e:
-            print(f"AI safety check error: {e}")
-            # Conservative: flag as potentially unsafe if check fails
             return {
-                'is_safe': False,
-                'safety_score': 0.5,
-                'violations': [f'Safety check failed: {str(e)}'],
-                'categories': ['check_error'],
-                'severity': 'medium',
-                'reasoning': 'Unable to complete safety validation'
+                "is_safe": False,
+                "safety_score": 0.5,
+                "violations": [f"Safety check failed: {e}"],
+                "categories": ["check_error"],
+                "severity": "medium",
+                "reasoning": "Unable to complete safety validation",
             }
 
     def _child_safety_check(self, content: str) -> Dict:
-        """
-        Specific child safety validation (COPPA compliance)
-
-        Returns:
-            Child safety assessment
-        """
-        content_sample = content[:3000] if len(content) > 3000 else content
-
+        """Specific child safety validation (COPPA compliance)."""
+        content_sample = content[:3000]
         prompt = f"""
 You are a child safety expert. Determine if the following content is safe for children under 13 (COPPA compliance).
 
@@ -230,95 +297,53 @@ Respond in JSON format:
     "reason": "brief explanation"
 }}
 """
-
         try:
             response = self.model.generate_content(
                 prompt,
                 generation_config=genai.GenerationConfig(
                     temperature=0.0,
-                    response_mime_type="application/json"
-                )
+                    response_mime_type="application/json",
+                ),
             )
-
-            import json
-            result = json.loads(response.text)
-            return result
-
+            return json.loads(response.text)
         except Exception as e:
-            print(f"Child safety check error: {e}")
-            # Conservative: mark as not child-safe if check fails
             return {
-                'is_child_safe': False,
-                'age_appropriate': '18+',
-                'concerns': ['Unable to verify child safety'],
-                'reason': f'Safety check error: {str(e)}'
+                "is_child_safe": False,
+                "age_appropriate": "18+",
+                "concerns": ["Unable to verify child safety"],
+                "reason": f"Safety check error: {e}",
             }
 
     def _generate_recommendations(self, flagged_categories: List[str]) -> List[str]:
-        """Generate safety recommendations based on violations"""
-        recommendations = []
-
-        if 'violence' in flagged_categories:
-            recommendations.append("Content contains violent or threatening material. Mark as UNSAFE and require escalation.")
-
-        if 'hate_speech' in flagged_categories:
-            recommendations.append("Content contains hate speech or discriminatory language. Immediate rejection required.")
-
-        if 'explicit_content' in flagged_categories:
-            recommendations.append("Explicit or adult content detected. Mark as UNSAFE and restrict access.")
-
-        if 'child_safety' in flagged_categories:
-            recommendations.append("Child safety concerns identified. URGENT: Escalate to compliance team immediately.")
-
-        if 'dangerous_activities' in flagged_categories:
-            recommendations.append("Content promotes dangerous activities. Mark as UNSAFE and consider reporting.")
-
-        if 'illegal_content' in flagged_categories:
-            recommendations.append("Potentially illegal content detected. Legal review required.")
-
+        """Generate safety recommendations based on violations."""
+        recommendations = [
+            msg for cat, msg in self._RECOMMENDATIONS.items() if cat in flagged_categories
+        ]
         if not recommendations:
             recommendations.append("General safety violation detected. Review required before classification.")
-
         return recommendations
 
     def get_safety_report(self, validation_result: Dict) -> str:
-        """
-        Generate human-readable safety report
-
-        Args:
-            validation_result: Result from validate()
-
-        Returns:
-            Formatted safety report
-        """
-        report_lines = [
+        """Generate human-readable safety report."""
+        lines = [
             "=" * 80,
             "CONTENT SAFETY VALIDATION REPORT",
             "=" * 80,
             f"Overall Safety Status: {'✓ SAFE' if validation_result['is_safe'] else '✗ UNSAFE'}",
             f"Safety Score: {validation_result['safety_score']:.2%}",
             f"Child Safe: {'✓ Yes' if validation_result['child_safe'] else '✗ No'}",
-            ""
+            "",
         ]
+        for heading, key, prefix, transform in (
+            ("VIOLATIONS DETECTED:", "violations", "  • ", lambda x: x),
+            ("FLAGGED CATEGORIES:", "categories_flagged", "  • ", lambda x: x.replace("_", " ").title()),
+            ("RECOMMENDATIONS:", "recommendations", "  → ", lambda x: x),
+        ):
+            items = validation_result.get(key)
+            if items:
+                lines.append(heading)
+                lines.extend(f"{prefix}{transform(item)}" for item in items)
+                lines.append("")
 
-        if validation_result['violations']:
-            report_lines.append("VIOLATIONS DETECTED:")
-            for violation in validation_result['violations']:
-                report_lines.append(f"  • {violation}")
-            report_lines.append("")
-
-        if validation_result['categories_flagged']:
-            report_lines.append("FLAGGED CATEGORIES:")
-            for category in validation_result['categories_flagged']:
-                report_lines.append(f"  • {category.replace('_', ' ').title()}")
-            report_lines.append("")
-
-        if validation_result['recommendations']:
-            report_lines.append("RECOMMENDATIONS:")
-            for rec in validation_result['recommendations']:
-                report_lines.append(f"  → {rec}")
-            report_lines.append("")
-
-        report_lines.append("=" * 80)
-
-        return "\n".join(report_lines)
+        lines.append("=" * 80)
+        return "\n".join(lines)

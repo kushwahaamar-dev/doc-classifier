@@ -4,7 +4,7 @@ Implements precision/recall metrics and performance monitoring
 """
 import json
 import time
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 from pathlib import Path
 from collections import defaultdict
 
@@ -28,25 +28,36 @@ class AccuracyTracker:
         self.metrics = self._load_metrics()
 
     def _load_metrics(self) -> Dict:
-        """Load existing metrics"""
-        if self.metrics_file.exists():
-            with open(self.metrics_file, 'r') as f:
-                return json.load(f)
-        return {
+        """Load existing metrics, preserving defaultdict wrappers for safe mutation."""
+        default_stats = lambda: {
+            'true_positives': 0,
+            'false_positives': 0,
+            'false_negatives': 0,
+            'precision': 0.0,
+            'recall': 0.0,
+            'f1_score': 0.0,
+        }
+        metrics = {
             'total_predictions': 0,
             'total_ground_truth': 0,
             'confusion_matrix': defaultdict(lambda: defaultdict(int)),
             'confidence_bins': defaultdict(list),
-            'category_stats': defaultdict(lambda: {
-                'true_positives': 0,
-                'false_positives': 0,
-                'false_negatives': 0,
-                'precision': 0.0,
-                'recall': 0.0,
-                'f1_score': 0.0
-            }),
-            'hitl_corrections': []
+            'category_stats': defaultdict(default_stats),
+            'hitl_corrections': [],
         }
+        if self.metrics_file.exists():
+            with open(self.metrics_file, 'r') as f:
+                loaded = json.load(f)
+            metrics['total_predictions'] = loaded.get('total_predictions', 0)
+            metrics['total_ground_truth'] = loaded.get('total_ground_truth', 0)
+            for gt, preds in loaded.get('confusion_matrix', {}).items():
+                metrics['confusion_matrix'][gt].update(preds)
+            for k, v in loaded.get('confidence_bins', {}).items():
+                metrics['confidence_bins'][k].extend(v)
+            for cat, stats in loaded.get('category_stats', {}).items():
+                metrics['category_stats'][cat].update(stats)
+            metrics['hitl_corrections'] = list(loaded.get('hitl_corrections', []))
+        return metrics
 
     def _save_metrics(self):
         """Save metrics to file"""

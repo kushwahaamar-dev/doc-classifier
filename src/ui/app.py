@@ -4,8 +4,7 @@ Provides upload interface and HITL review queue
 """
 import time
 import os
-from pathlib import Path
-from flask import Flask, render_template, request, jsonify, send_file, url_for
+from flask import Flask, render_template, request, jsonify
 from werkzeug.utils import secure_filename
 from flask_cors import CORS
 import shutil

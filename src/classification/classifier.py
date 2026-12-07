@@ -3,10 +3,15 @@ Core Classification Engine with RAG/CAG Pipeline
 Implements the Gemini-centric classifier with dual validation
 """
 import json
-import time
-from typing import Dict, List, Optional, Tuple
-import google.generativeai as genai
-from google.generativeai.types import HarmCategory, HarmBlockThreshold
+from typing import Dict
+
+try:
+    import google.generativeai as genai
+    from google.generativeai.types import HarmCategory, HarmBlockThreshold
+except ImportError:
+    genai = None
+    HarmCategory = None
+    HarmBlockThreshold = None
 
 from ..config import Config
 from .policy_rag import PolicyRAG
@@ -24,20 +29,21 @@ class GeminiClassifier:
         Args:
             policy_rag: PolicyRAG instance for knowledge base access
         """
-        genai.configure(api_key=Config.GEMINI_API_KEY)
+        if genai is not None and Config.GEMINI_API_KEY:
+            genai.configure(api_key=Config.GEMINI_API_KEY)
+            self.model = genai.GenerativeModel(
+                model_name=Config.GEMINI_MODEL,
+                safety_settings={
+                    HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_NONE,
+                    HarmCategory.HARM_CATEGORY_HATE_SPEECH: HarmBlockThreshold.BLOCK_NONE,
+                    HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT: HarmBlockThreshold.BLOCK_NONE,
+                    HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_NONE,
+                }
+            )
+        else:
+            self.model = None
         self.policy_rag = policy_rag
         self.model_name = Config.GEMINI_MODEL
-
-        # Initialize model with safety settings
-        self.model = genai.GenerativeModel(
-            model_name=self.model_name,
-            safety_settings={
-                HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_NONE,
-                HarmCategory.HARM_CATEGORY_HATE_SPEECH: HarmBlockThreshold.BLOCK_NONE,
-                HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT: HarmBlockThreshold.BLOCK_NONE,
-                HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_NONE,
-            }
-        )
 
         self.policy_file_uri = None
         self.cached_content = {}
@@ -88,8 +94,15 @@ class GeminiClassifier:
             result1 = self._classify_single(document_data, validation_pass=1)
             result2 = self._classify_single(document_data, validation_pass=2)
 
-            # Consensus logic
-            if (result1['final_category'] == result2['final_category'] and
+            has_error = bool(result1.get('check_error') or result2.get('check_error'))
+            valid_category = result1['final_category'] in Config.CATEGORIES
+            is_unsafe = result1['final_category'] == 'UNSAFE' or result2['final_category'] == 'UNSAFE'
+
+            # Consensus logic: fail closed on check errors, invalid labels, or UNSAFE content
+            if (not has_error and
+                valid_category and
+                not is_unsafe and
+                result1['final_category'] == result2['final_category'] and
                 result1['confidence_score'] >= Config.CONFIDENCE_THRESHOLD and
                 result2['confidence_score'] >= Config.CONFIDENCE_THRESHOLD):
 
@@ -103,16 +116,26 @@ class GeminiClassifier:
                 return result1
             else:
                 result1['hitl_status'] = 'REQUIRES_REVIEW'
-                result1['validation_consensus'] = False
+                result1['validation_consensus'] = (
+                    not has_error and
+                    valid_category and
+                    result1['final_category'] == result2['final_category']
+                )
                 result1['dual_validation_results'] = {
                     'pass1': {'category': result1['final_category'], 'confidence': result1['confidence_score']},
                     'pass2': {'category': result2['final_category'], 'confidence': result2['confidence_score']}
                 }
-                print(f"Dual validation mismatch - requires HITL review")
+                print(f"Dual validation mismatch or escalation required - requires HITL review")
                 return result1
         else:
             result = self._classify_single(document_data, validation_pass=1)
-            result['hitl_status'] = 'REQUIRES_REVIEW' if result['confidence_score'] < Config.CONFIDENCE_THRESHOLD else 'AUTO_APPROVED'
+            must_review = (
+                bool(result.get('check_error'))
+                or result['final_category'] not in Config.CATEGORIES
+                or result['final_category'] == 'UNSAFE'
+                or result['confidence_score'] < Config.CONFIDENCE_THRESHOLD
+            )
+            result['hitl_status'] = 'REQUIRES_REVIEW' if must_review else 'AUTO_APPROVED'
             result['validation_consensus'] = None
             return result
 
@@ -181,6 +204,24 @@ class GeminiClassifier:
                 'validation_pass': validation_pass
             }
 
+        # Fail closed if any upstream check encountered an error
+        any_error = bool(
+            safety_result.get('error')
+            or confidential_result.get('error')
+            or sensitive_result.get('error')
+        )
+        if any_error:
+            return {
+                'document_id': document_id,
+                'final_category': 'PUBLIC',
+                'confidence_score': 0.0,
+                'reasoning_summary': 'Classification check encountered an error; manual HITL review required.',
+                'citation_snippet': 'Check error - fail-closed routing',
+                'step_results': results,
+                'validation_pass': validation_pass,
+                'check_error': True,
+            }
+
         # Default: PUBLIC
         return {
             'document_id': document_id,
@@ -189,7 +230,8 @@ class GeminiClassifier:
             'reasoning_summary': 'Document contains no unsafe, confidential, or sensitive information. Suitable for public distribution.',
             'citation_snippet': 'No restricted content found',
             'step_results': results,
-            'validation_pass': validation_pass
+            'validation_pass': validation_pass,
+            'check_error': False,
         }
 
     def _check_safety(self, document_content: str, validation_pass: int) -> Dict:
@@ -233,7 +275,7 @@ Respond in JSON format:
             return result
         except Exception as e:
             print(f"Safety check error: {e}")
-            return {'is_unsafe': False, 'confidence': 0.5, 'reasoning': f'Error: {e}', 'citation': ''}
+            return {'is_unsafe': False, 'confidence': 0.0, 'reasoning': f'Error: {e}', 'citation': '', 'error': True}
 
     def _check_confidential(self, document_content: str, validation_pass: int) -> Dict:
         """Check for confidential content"""
@@ -286,7 +328,7 @@ Respond in JSON format:
             return result
         except Exception as e:
             print(f"Confidential check error: {e}")
-            return {'is_confidential': False, 'confidence': 0.5, 'reasoning': f'Error: {e}', 'citation': '', 'pii_found': []}
+            return {'is_confidential': False, 'confidence': 0.0, 'reasoning': f'Error: {e}', 'citation': '', 'pii_found': [], 'error': True}
 
     def _check_sensitive(self, document_content: str, validation_pass: int) -> Dict:
         """Check for sensitive content"""
@@ -339,4 +381,4 @@ Respond in JSON format:
             return result
         except Exception as e:
             print(f"Sensitive check error: {e}")
-            return {'is_sensitive': False, 'confidence': 0.5, 'reasoning': f'Error: {e}', 'citation': '', 'pii_found': []}
+            return {'is_sensitive': False, 'confidence': 0.0, 'reasoning': f'Error: {e}', 'citation': '', 'pii_found': [], 'error': True}

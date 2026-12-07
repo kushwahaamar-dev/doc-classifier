@@ -3,7 +3,12 @@ Configuration management for Gemini Classifier
 """
 import os
 from pathlib import Path
-from dotenv import load_dotenv
+
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(*_args, **_kwargs):
+        return False
 
 # Load environment variables
 load_dotenv()
@@ -13,12 +18,10 @@ class Config:
 
     # API Keys
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-    ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
     SOLANA_CLUSTER_URL = os.getenv("SOLANA_CLUSTER_URL", "https://api.devnet.solana.com")
 
     # Model Configuration
     GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash-exp")
-    ELEVENLABS_MODEL = os.getenv("ELEVENLABS_MODEL", "flash_v2_5")
 
     # Processing Configuration
     MAX_PAGES = int(os.getenv("MAX_PAGES", "100"))

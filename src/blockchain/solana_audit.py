@@ -6,13 +6,20 @@ import hashlib
 import json
 import time
 from typing import Dict, Optional
-from solana.rpc.api import Client
-from solders.keypair import Keypair
-from solders.pubkey import Pubkey
-from solders.instruction import Instruction
-from solders.transaction import Transaction
-from solders.message import Message
-from solders.system_program import TransferParams, transfer
+try:
+    from solana.rpc.api import Client
+    from solders.keypair import Keypair
+    from solders.pubkey import Pubkey
+    from solders.instruction import Instruction
+    from solders.transaction import Transaction
+    from solders.message import Message
+except ImportError:
+    Client = None
+    Keypair = None
+    Pubkey = None
+    Instruction = None
+    Transaction = None
+    Message = None
 
 from ..config import Config
 
@@ -22,13 +29,14 @@ class SolanaAuditTrail:
 
     def __init__(self):
         """Initialize Solana client and keypair"""
-        self.client = Client(Config.SOLANA_CLUSTER_URL)
-
-        # Generate or load keypair (in production, load from secure storage)
-        self.keypair = Keypair()
-
-        # Memo program ID (for storing data on-chain)
-        self.memo_program_id = Pubkey.from_string("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr")
+        if Client is not None:
+            self.client = Client(Config.SOLANA_CLUSTER_URL)
+            self.keypair = Keypair()
+            self.memo_program_id = Pubkey.from_string("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr")
+        else:
+            self.client = None
+            self.keypair = None
+            self.memo_program_id = None
 
     def _get_cluster_param(self) -> Optional[str]:
         """

@@ -5,9 +5,12 @@ Manages Gemini File Search Store for policy knowledge base
 import json
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
-import google.generativeai as genai
-from google.ai.generativelanguage_v1beta.types import File
+from typing import Dict, Optional, Tuple
+
+try:
+    import google.generativeai as genai
+except ImportError:
+    genai = None
 
 from ..config import Config
 
@@ -15,53 +18,55 @@ from ..config import Config
 class PolicyRAG:
     """Manages the policy knowledge base using Gemini File Search"""
 
-    def __init__(self):
+    _POLICY_FILES = (
+        ("categories", "categories.json"),
+        ("pii_patterns", "pii_patterns.json"),
+        ("few_shot_examples", "few_shot_examples.json"),
+    )
+
+    def __init__(self, policy_dir: Optional[Path] = None):
         """Initialize Policy RAG system"""
-        genai.configure(api_key=Config.GEMINI_API_KEY)
-        self.policy_dir = Config.POLICY_DIR
+        if genai is not None and Config.GEMINI_API_KEY:
+            genai.configure(api_key=Config.GEMINI_API_KEY)
+        self.policy_dir = Path(policy_dir) if policy_dir is not None else Config.POLICY_DIR
         self.uploaded_files = []
-        self.corpus_id = None
+        self._policies_cache: Optional[Dict] = None
+        self._policies_sig: Optional[Tuple] = None
+        self._context_cache: Optional[str] = None
+        self._context_sig: Optional[Tuple] = None
+
+    def _file_signature(self) -> Tuple:
+        sig = []
+        for _, filename in self._POLICY_FILES:
+            path = self.policy_dir / filename
+            if path.exists():
+                st = path.stat()
+                sig.append((filename, st.st_mtime_ns, st.st_size))
+            else:
+                sig.append((filename, None, None))
+        return tuple(sig)
 
     def load_policies(self) -> Dict:
-        """
-        Load all policy files
+        """Load all policy files with mtime/size cache invalidation."""
+        sig = self._file_signature()
+        if self._policies_cache is not None and self._policies_sig == sig:
+            return self._policies_cache
 
-        Returns:
-            Dict containing all policy data
-        """
         policies = {}
+        for key, filename in self._POLICY_FILES:
+            path = self.policy_dir / filename
+            if path.exists():
+                with open(path, "r", encoding="utf-8") as f:
+                    policies[key] = json.load(f)
 
-        # Load categories
-        categories_path = self.policy_dir / "categories.json"
-        if categories_path.exists():
-            with open(categories_path, 'r') as f:
-                policies['categories'] = json.load(f)
-
-        # Load PII patterns
-        pii_path = self.policy_dir / "pii_patterns.json"
-        if pii_path.exists():
-            with open(pii_path, 'r') as f:
-                policies['pii_patterns'] = json.load(f)
-
-        # Load few-shot examples
-        examples_path = self.policy_dir / "few_shot_examples.json"
-        if examples_path.exists():
-            with open(examples_path, 'r') as f:
-                policies['few_shot_examples'] = json.load(f)
-
+        self._policies_cache = policies
+        self._policies_sig = sig
         return policies
 
     def create_policy_document(self) -> str:
-        """
-        Create a comprehensive policy document for RAG
-
-        Returns:
-            Path to the generated policy document
-        """
+        """Create a comprehensive policy document for RAG."""
         policies = self.load_policies()
-
-        # Create comprehensive policy text
-        policy_text_parts = [
+        parts = [
             "=" * 80,
             "ENTERPRISE DOCUMENT CLASSIFICATION POLICY",
             "=" * 80,
@@ -71,124 +76,85 @@ class PolicyRAG:
             "",
         ]
 
-        # Add category definitions
-        if 'categories' in policies:
-            policy_text_parts.append("\n" + "=" * 80)
-            policy_text_parts.append("SECTION 1: CATEGORY DEFINITIONS")
-            policy_text_parts.append("=" * 80 + "\n")
+        if "categories" in policies:
+            parts.extend(["\n" + "=" * 80, "SECTION 1: CATEGORY DEFINITIONS", "=" * 80 + "\n"])
+            for category in policies["categories"]["categories"]:
+                parts.append(f"\n### {category['name']} (Priority: {category['priority']})")
+                parts.append(f"\nDescription: {category['description']}")
+                parts.append("\nCriteria:")
+                parts.extend(f"  - {c}" for c in category["criteria"])
+                if "pii_indicators" in category:
+                    parts.append("\nPII Indicators:")
+                    parts.extend(f"  - {p}" for p in category["pii_indicators"])
+                parts.append("\nExamples:")
+                parts.extend(f"  - {ex}" for ex in category["examples"])
+                if "action" in category:
+                    parts.append(f"\nRequired Action: {category['action']}")
+                parts.append("")
 
-            for category in policies['categories']['categories']:
-                policy_text_parts.append(f"\n### {category['name']} (Priority: {category['priority']})")
-                policy_text_parts.append(f"\nDescription: {category['description']}")
-                policy_text_parts.append(f"\nCriteria:")
-                for criterion in category['criteria']:
-                    policy_text_parts.append(f"  - {criterion}")
+            if "decision_tree" in policies["categories"]:
+                dt = policies["categories"]["decision_tree"]
+                parts.extend(["\n" + "=" * 80, "CLASSIFICATION DECISION TREE", "=" * 80 + "\n", dt["description"], ""])
+                for step in dt["steps"]:
+                    parts.extend([
+                        f"\nStep {step['step']}: Check for {step['check']}",
+                        f"Question: {step['question']}",
+                        f"If YES: {step['if_yes']}",
+                        f"If NO: {step['if_no']}",
+                    ])
 
-                if 'pii_indicators' in category:
-                    policy_text_parts.append(f"\nPII Indicators:")
-                    for pii in category['pii_indicators']:
-                        policy_text_parts.append(f"  - {pii}")
+        if "pii_patterns" in policies:
+            parts.extend(["\n" + "=" * 80, "SECTION 2: PII DETECTION PATTERNS", "=" * 80 + "\n"])
+            pii_data = policies["pii_patterns"]["pii_patterns"]
+            for label, key in (
+                ("HIGH RISK PII (CONFIDENTIAL)", "high_risk"),
+                ("MEDIUM RISK PII (SENSITIVE)", "medium_risk"),
+            ):
+                parts.append(f"\n### {label}")
+                parts.append(f"Description: {pii_data[key]['description']}\n")
+                for pattern in pii_data[key]["patterns"]:
+                    parts.append(f"- {pattern['name']}: {pattern['severity']}")
+                    parts.append(f"  Examples: {', '.join(pattern['examples'])}")
 
-                policy_text_parts.append(f"\nExamples:")
-                for example in category['examples']:
-                    policy_text_parts.append(f"  - {example}")
+            for label, key in (
+                ("FINANCIAL/CONFIDENTIAL INDICATORS", "financial_indicators"),
+                ("TECHNICAL/CONFIDENTIAL INDICATORS", "technical_indicators"),
+            ):
+                parts.append(f"\n### {label}")
+                parts.extend(f"  - {kw}" for kw in pii_data[key]["keywords"])
 
-                if 'action' in category:
-                    policy_text_parts.append(f"\nRequired Action: {category['action']}")
+        if "few_shot_examples" in policies:
+            parts.extend([
+                "\n" + "=" * 80,
+                "SECTION 3: VALIDATED CLASSIFICATION EXAMPLES",
+                "=" * 80 + "\n",
+                "These are SME-validated examples demonstrating correct classification:\n",
+            ])
+            for idx, ex in enumerate(policies["few_shot_examples"]["few_shot_examples"], 1):
+                parts.extend([
+                    f"\n### Example {idx}: {ex['document_type']}",
+                    f"Content: {ex['content_snippet']}",
+                    f"Classification: {ex['classification']}",
+                    f"Confidence: {ex['confidence']}",
+                    f"Reasoning: {ex['reasoning']}",
+                    f"Citations: {ex['citations']}",
+                    "",
+                ])
 
-                policy_text_parts.append("")
-
-            # Add decision tree
-            if 'decision_tree' in policies['categories']:
-                policy_text_parts.append("\n" + "=" * 80)
-                policy_text_parts.append("CLASSIFICATION DECISION TREE")
-                policy_text_parts.append("=" * 80 + "\n")
-                policy_text_parts.append(policies['categories']['decision_tree']['description'])
-                policy_text_parts.append("")
-
-                for step in policies['categories']['decision_tree']['steps']:
-                    policy_text_parts.append(f"\nStep {step['step']}: Check for {step['check']}")
-                    policy_text_parts.append(f"Question: {step['question']}")
-                    policy_text_parts.append(f"If YES: {step['if_yes']}")
-                    policy_text_parts.append(f"If NO: {step['if_no']}")
-
-        # Add PII patterns
-        if 'pii_patterns' in policies:
-            policy_text_parts.append("\n" + "=" * 80)
-            policy_text_parts.append("SECTION 2: PII DETECTION PATTERNS")
-            policy_text_parts.append("=" * 80 + "\n")
-
-            pii_data = policies['pii_patterns']['pii_patterns']
-
-            # High risk PII
-            policy_text_parts.append("\n### HIGH RISK PII (CONFIDENTIAL)")
-            policy_text_parts.append(f"Description: {pii_data['high_risk']['description']}\n")
-            for pattern in pii_data['high_risk']['patterns']:
-                policy_text_parts.append(f"- {pattern['name']}: {pattern['severity']}")
-                policy_text_parts.append(f"  Examples: {', '.join(pattern['examples'])}")
-
-            # Medium risk PII
-            policy_text_parts.append("\n### MEDIUM RISK PII (SENSITIVE)")
-            policy_text_parts.append(f"Description: {pii_data['medium_risk']['description']}\n")
-            for pattern in pii_data['medium_risk']['patterns']:
-                policy_text_parts.append(f"- {pattern['name']}: {pattern['severity']}")
-                policy_text_parts.append(f"  Examples: {', '.join(pattern['examples'])}")
-
-            # Financial indicators
-            policy_text_parts.append("\n### FINANCIAL/CONFIDENTIAL INDICATORS")
-            policy_text_parts.append("Keywords indicating financial or confidential content:")
-            for keyword in pii_data['financial_indicators']['keywords']:
-                policy_text_parts.append(f"  - {keyword}")
-
-            # Technical indicators
-            policy_text_parts.append("\n### TECHNICAL/CONFIDENTIAL INDICATORS")
-            policy_text_parts.append("Keywords indicating technical or confidential content:")
-            for keyword in pii_data['technical_indicators']['keywords']:
-                policy_text_parts.append(f"  - {keyword}")
-
-        # Add few-shot examples
-        if 'few_shot_examples' in policies:
-            policy_text_parts.append("\n" + "=" * 80)
-            policy_text_parts.append("SECTION 3: VALIDATED CLASSIFICATION EXAMPLES")
-            policy_text_parts.append("=" * 80 + "\n")
-            policy_text_parts.append("These are SME-validated examples demonstrating correct classification:\n")
-
-            for idx, example in enumerate(policies['few_shot_examples']['few_shot_examples'], 1):
-                policy_text_parts.append(f"\n### Example {idx}: {example['document_type']}")
-                policy_text_parts.append(f"Content: {example['content_snippet']}")
-                policy_text_parts.append(f"Classification: {example['classification']}")
-                policy_text_parts.append(f"Confidence: {example['confidence']}")
-                policy_text_parts.append(f"Reasoning: {example['reasoning']}")
-                policy_text_parts.append(f"Citations: {example['citations']}")
-                policy_text_parts.append("")
-
-        # Save to file
         policy_doc_path = self.policy_dir / "compiled_policy.txt"
-        with open(policy_doc_path, 'w') as f:
-            f.write("\n".join(policy_text_parts))
-
+        with open(policy_doc_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(parts))
         return str(policy_doc_path)
 
     def upload_policy_to_gemini(self) -> str:
-        """
-        Upload policy document to Gemini File API
-
-        Returns:
-            File URI for use in RAG queries
-        """
-        # Create compiled policy document
+        """Upload policy document to Gemini File API."""
+        if genai is None:
+            raise RuntimeError("google-generativeai is required to upload policies to Gemini")
         policy_path = self.create_policy_document()
-
-        print(f"Uploading policy document to Gemini: {policy_path}")
-
-        # Upload file
         uploaded_file = genai.upload_file(
             path=policy_path,
-            display_name="Enterprise Classification Policy"
+            display_name="Enterprise Classification Policy",
         )
-
-        # Wait for processing
-        print(f"Waiting for file processing...")
         while uploaded_file.state.name == "PROCESSING":
             time.sleep(2)
             uploaded_file = genai.get_file(uploaded_file.name)
@@ -196,97 +162,77 @@ class PolicyRAG:
         if uploaded_file.state.name == "FAILED":
             raise ValueError(f"File processing failed: {uploaded_file.state.name}")
 
-        print(f"Policy uploaded successfully: {uploaded_file.uri}")
         self.uploaded_files.append(uploaded_file)
-
         return uploaded_file.uri
 
     def get_policy_context(self) -> str:
-        """
-        Get policy context for prompts
+        """Get cached formatted policy context for prompts."""
+        sig = self._file_signature()
+        if self._context_cache is not None and self._context_sig == sig:
+            return self._context_cache
 
-        Returns:
-            Formatted policy context string
-        """
         policies = self.load_policies()
-
         context_parts = [
             "You have access to the Enterprise Classification Policy document via RAG.",
             "Use this policy to ground your classification decisions.",
             "",
             "Key Categories (in priority order):",
         ]
-
-        if 'categories' in policies:
-            for cat in policies['categories']['categories']:
+        if "categories" in policies:
+            for cat in policies["categories"]["categories"]:
                 context_parts.append(f"  {cat['priority']}. {cat['name']}: {cat['description']}")
 
-        context_parts.append("")
-        context_parts.append("IMPORTANT: Follow the decision tree in the policy document:")
-        context_parts.append("  1. Check UNSAFE first (highest priority)")
-        context_parts.append("  2. Then check CONFIDENTIAL")
-        context_parts.append("  3. Then check SENSITIVE")
-        context_parts.append("  4. Default to PUBLIC only if none of the above apply")
+        context_parts.extend([
+            "",
+            "IMPORTANT: Follow the decision tree in the policy document:",
+            "  1. Check UNSAFE first (highest priority)",
+            "  2. Then check CONFIDENTIAL",
+            "  3. Then check SENSITIVE",
+            "  4. Default to PUBLIC only if none of the above apply",
+        ])
+        context = "\n".join(context_parts)
+        self._context_cache = context
+        self._context_sig = sig
+        return context
 
-        return "\n".join(context_parts)
-
-    def add_hitl_example(self, document_content: str, classification: str,
-                        reasoning: str, citations: str, document_type: str = "HITL Validated"):
-        """
-        Add a new SME-validated example to the knowledge base
-
-        Args:
-            document_content: Content snippet
-            classification: Validated classification
-            reasoning: SME reasoning
-            citations: Citation information
-            document_type: Type of document
-        """
+    def add_hitl_example(
+        self,
+        document_content: str,
+        classification: str,
+        reasoning: str,
+        citations: str,
+        document_type: str = "HITL Validated",
+    ):
+        """Add a new SME-validated example to the knowledge base."""
         examples_path = self.policy_dir / "few_shot_examples.json"
-
-        # Load existing examples
-        with open(examples_path, 'r') as f:
+        with open(examples_path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
-        # Add new example
-        new_example = {
-            'document_type': document_type,
-            'content_snippet': document_content[:500],  # Limit length
-            'classification': classification,
-            'confidence': 1.0,  # SME validation = 100% confidence
-            'reasoning': reasoning,
-            'citations': citations
-        }
-
-        data['few_shot_examples'].append(new_example)
-
-        # Save updated examples
-        with open(examples_path, 'w') as f:
+        data["few_shot_examples"].append({
+            "document_type": document_type,
+            "content_snippet": document_content[:500],
+            "classification": classification,
+            "confidence": 1.0,
+            "reasoning": reasoning,
+            "citations": citations,
+        })
+        with open(examples_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
 
-        print(f"Added HITL example to knowledge base. Total examples: {len(data['few_shot_examples'])}")
-
-        # Re-upload policy to update RAG
+        self._policies_cache = None
+        self._context_cache = None
         self.upload_policy_to_gemini()
 
     def clear_ingested_documents(self):
-        """
-        Clear all HITL-validated examples from the knowledge base
-        """
+        """Clear all HITL-validated examples from the knowledge base."""
         examples_path = self.policy_dir / "few_shot_examples.json"
-
-        # Load existing examples
-        with open(examples_path, 'r') as f:
+        with open(examples_path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
-        # Clear examples
-        data['few_shot_examples'] = []
-
-        # Save updated examples
-        with open(examples_path, 'w') as f:
+        data["few_shot_examples"] = []
+        with open(examples_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
 
-        print("Cleared all HITL examples from the knowledge base.")
-
-        # Re-upload policy to update RAG
+        self._policies_cache = None
+        self._context_cache = None
         self.upload_policy_to_gemini()

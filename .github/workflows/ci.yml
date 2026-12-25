@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test dependencies
-        run: pip install pytest python-dotenv
+        run: pip install pytest python-dotenv hypothesis
       - name: Compile check
         run: python -m compileall -q src main.py
       - name: Run unit tests

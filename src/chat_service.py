@@ -2,13 +2,24 @@
 Document Chat Service
 Enables natural language queries about classified documents
 """
+import threading
 import uuid
-from typing import Dict, List, Optional
+from collections import OrderedDict
+from typing import Dict, List, Optional, Tuple
 import google.generativeai as genai
 
 from .config import Config
 from .audit_logger import AuditLogger
 from .processing import DocumentProcessor
+
+PROMPT_TEXT_LIMIT = 50000
+TEXT_CACHE_SIZE = 32
+
+# Extracted prompt text per file, keyed on (path, mtime_ns, size) so a
+# re-upload under the same name misses. Two requests that miss together both
+# extract; the result is identical, so the last write wins harmlessly.
+_text_cache: "OrderedDict[Tuple[str, int, int], str]" = OrderedDict()
+_text_cache_lock = threading.Lock()
 
 
 class DocumentChatService:
@@ -42,14 +53,32 @@ class DocumentChatService:
         if not file_path.exists():
             return None
 
-        # Extract text from PDF
         try:
-            processor = DocumentProcessor(str(file_path))
-            doc_data = processor.process()
-            text_content = doc_data['full_text']
-        except Exception as e:
-            print(f"Error extracting PDF text: {e}")
-            text_content = "[PDF content could not be extracted]"
+            st = file_path.stat()
+        except OSError:
+            return None
+        key = (str(file_path), st.st_mtime_ns, st.st_size)
+
+        with _text_cache_lock:
+            text_content = _text_cache.get(key)
+            if text_content is not None:
+                _text_cache.move_to_end(key)
+
+        if text_content is None:
+            # Extract text from PDF
+            try:
+                processor = DocumentProcessor(str(file_path))
+                doc_data = processor.process()
+                text_content = doc_data['full_text'][:PROMPT_TEXT_LIMIT]
+                if text_content:
+                    with _text_cache_lock:
+                        _text_cache[key] = text_content
+                        _text_cache.move_to_end(key)
+                        while len(_text_cache) > TEXT_CACHE_SIZE:
+                            _text_cache.popitem(last=False)
+            except Exception as e:
+                print(f"Error extracting PDF text: {e}")
+                text_content = "[PDF content could not be extracted]"
 
         return {
             'document_id': document_id,
@@ -88,7 +117,7 @@ Document Information:
 - Key Citation: {document_context['classification']['citation']}
 
 Document Content (First 50,000 characters):
-{document_context['text_content'][:50000]}
+{document_context['text_content'][:PROMPT_TEXT_LIMIT]}
 
 Instructions:
 1. Answer questions ONLY based on the document content provided above

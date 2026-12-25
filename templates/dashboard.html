@@ -228,10 +228,13 @@
 <script>
 function clearAllClassifications() {
     if (confirm('Are you sure you want to clear all classifications, uploaded files, and audit logs? This action cannot be undone.')) {
+        const adminToken = prompt('Enter the admin token to confirm:');
+        if (!adminToken) return;
         fetch('/api/clear_documents', {
             method: 'POST',
             headers: {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                'X-Admin-Token': adminToken
             }
         })
         .then(response => response.json())

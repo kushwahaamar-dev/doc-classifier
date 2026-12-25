@@ -5,7 +5,6 @@ SQLite database for tracking all classification results and HITL activities
 import json
 import sqlite3
 import threading
-from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -217,23 +216,6 @@ class AuditLogger:
         conn.commit()
         return record_id
 
-    def log_classifications_batch(self, items: List[Dict]) -> List[int]:
-        """Log multiple classifications in a single SQLite transaction."""
-        conn = self._get_conn()
-        cursor = conn.cursor()
-        record_ids = [
-            self._upsert_classification_row(
-                cursor,
-                item["classification_result"],
-                item["processing_time"],
-                item.get("blockchain_record"),
-                item.get("audio_path"),
-            )
-            for item in items
-        ]
-        conn.commit()
-        return record_ids
-
     def log_hitl_review(
         self,
         document_id: str,
@@ -342,16 +324,6 @@ class AuditLogger:
             "auto_approval_rate": round((auto_approved * 100.0 / total), 2) if total else 0.0,
             "avg_processing_time": round(avg_time or 0.0, 3),
         }
-
-    def export_to_json(self, output_path: Path):
-        """Export all data to JSON."""
-        data = {
-            "classifications": self.get_all_classifications(limit=10000),
-            "statistics": self.get_statistics(),
-            "exported_at": datetime.now().isoformat(),
-        }
-        with open(output_path, "w") as f:
-            json.dump(data, f, indent=2, default=str)
 
     def log_chat_message(
         self,

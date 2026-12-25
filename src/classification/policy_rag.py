@@ -221,7 +221,6 @@ class PolicyRAG:
 
         self._policies_cache = None
         self._context_cache = None
-        self.upload_policy_to_gemini()
 
     def clear_ingested_documents(self):
         """Clear all HITL-validated examples from the knowledge base."""
@@ -235,4 +234,3 @@ class PolicyRAG:
 
         self._policies_cache = None
         self._context_cache = None
-        self.upload_policy_to_gemini()

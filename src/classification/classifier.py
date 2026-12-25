@@ -50,9 +50,7 @@ class GeminiClassifier:
 
     def initialize_rag(self):
         """Initialize RAG by uploading policy documents"""
-        print("Initializing Policy RAG...")
         self.policy_file_uri = self.policy_rag.upload_policy_to_gemini()
-        print("Policy RAG initialized successfully")
 
     def cache_document(self, document_data: Dict) -> str:
         """
@@ -67,7 +65,6 @@ class GeminiClassifier:
         document_id = document_data['document_id']
         cached_content = document_data['cached_content']
 
-        # Store in memory cache (Gemini API caching happens automatically with context)
         self.cached_content[document_id] = cached_content
 
         print(f"Document {document_id} cached ({len(cached_content)} characters)")
@@ -86,11 +83,9 @@ class GeminiClassifier:
         """
         document_id = document_data['document_id']
 
-        # Cache the document
         self.cache_document(document_data)
 
         if use_dual_validation and Config.DUAL_VALIDATION_ENABLED:
-            print("Using dual-layer validation...")
             result1 = self._classify_single(document_data, validation_pass=1)
             result2 = self._classify_single(document_data, validation_pass=2)
 
@@ -153,7 +148,6 @@ class GeminiClassifier:
         document_id = document_data['document_id']
         cached_content = self.cached_content.get(document_id, document_data['cached_content'])
 
-        # Build the prompt tree
         results = {
             'document_id': document_id,
             'validation_pass': validation_pass
@@ -222,7 +216,6 @@ class GeminiClassifier:
                 'check_error': True,
             }
 
-        # Default: PUBLIC
         return {
             'document_id': document_id,
             'final_category': 'PUBLIC',

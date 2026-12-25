@@ -16,12 +16,7 @@ class DocumentProcessor:
     """Multi-modal document processor with OCR and citation mapping"""
 
     def __init__(self, document_path: str):
-        """
-        Initialize document processor
-
-        Args:
-            document_path: Path to the PDF document
-        """
+        """Initialize document processor"""
         self.document_path = Path(document_path)
         self.document_id = self._generate_document_id()
         self.metadata = {}
@@ -37,24 +32,15 @@ class DocumentProcessor:
         return f"DOC_{file_hash[:12]}_{timestamp}"
 
     def process(self) -> Dict:
-        """
-        Main processing pipeline
-
-        Returns:
-            Dict containing processed document data
-        """
-        # Step 1: Extract metadata
+        """Main processing pipeline"""
         self.metadata = self._extract_metadata()
 
-        # Step 2: Pre-processing checks
         num_pages = self.metadata.get('num_pages', 0)
         print(f"Processing document: {self.document_path.name}")
         print(f"Pages: {num_pages}, Document ID: {self.document_id}")
 
-        # Step 3: Extract text and images with citation mapping
         self._extract_content_with_citations()
 
-        # Step 4: Prepare for caching
         cached_content = self._prepare_cached_content()
 
         return {
@@ -80,7 +66,6 @@ class DocumentProcessor:
             'creation_date': doc.metadata.get('creationDate', '')
         }
 
-        # Count images
         for page_num in range(len(doc)):
             page = doc[page_num]
             image_list = page.get_images()
@@ -120,7 +105,6 @@ class DocumentProcessor:
                         block_text += line_text + " "
 
                     if block_text.strip():
-                        # Store with citation information
                         bbox = block['bbox']  # (x0, y0, x1, y1)
                         citation_info = {
                             'page': page_num + 1,
@@ -146,13 +130,10 @@ class DocumentProcessor:
                     base_image = doc.extract_image(xref)
                     image_bytes = base_image["image"]
 
-                    # Convert to PIL Image
                     image = Image.open(io.BytesIO(image_bytes))
 
-                    # OCR the image
                     ocr_text = pytesseract.image_to_string(image)
 
-                    # Convert to base64 for Gemini
                     buffered = io.BytesIO()
                     image.save(buffered, format=base_image["ext"].upper())
                     img_base64 = base64.b64encode(buffered.getvalue()).decode()
@@ -170,14 +151,12 @@ class DocumentProcessor:
                     page_data['images'].append(image_data)
                     self.images.append(image_data)
 
-                    # Add OCR text to page text
                     if ocr_text.strip():
                         page_text_parts.append(f"[IMAGE OCR]: {ocr_text.strip()}")
 
                 except Exception as e:
                     print(f"Error processing image {img_idx} on page {page_num + 1}: {e}")
 
-            # Combine page text
             page_text = "\n".join(page_text_parts)
             page_data['full_text'] = page_text
 
@@ -188,12 +167,7 @@ class DocumentProcessor:
         doc.close()
 
     def _prepare_cached_content(self) -> str:
-        """
-        Prepare document content for Gemini caching
-
-        Returns:
-            Formatted content string for caching
-        """
+        """Prepare document content for Gemini caching"""
         cached_parts = [
             f"DOCUMENT ID: {self.document_id}",
             f"FILE NAME: {self.metadata['file_name']}",
@@ -206,13 +180,11 @@ class DocumentProcessor:
             ""
         ]
 
-        # Add page-by-page content with citation markers
         for page_data in self.pages:
             cached_parts.append(f"\n{'='*80}")
             cached_parts.append(f"PAGE {page_data['page_number']}")
             cached_parts.append(f"{'='*80}\n")
 
-            # Add text blocks with citation tags
             for block in page_data['text_blocks']:
                 bbox = block['bbox']
                 citation_tag = f"[CITATION: Page {block['page']}, Block {block['block_index']}, BBox: ({bbox['x0']},{bbox['y0']})-({bbox['x1']},{bbox['y1']})]"
@@ -220,7 +192,6 @@ class DocumentProcessor:
                 cached_parts.append(block['text'])
                 cached_parts.append("")
 
-            # Add image OCR content
             for img in page_data['images']:
                 if img['ocr_text']:
                     cached_parts.append(f"[IMAGE {img['image_index']} OCR on Page {img['page']}]")
@@ -230,15 +201,7 @@ class DocumentProcessor:
         return "\n".join(cached_parts)
 
     def get_citation_for_text(self, text_snippet: str) -> Optional[str]:
-        """
-        Find citation information for a text snippet
-
-        Args:
-            text_snippet: The text to find citation for
-
-        Returns:
-            Citation string or None
-        """
+        """Find citation information for a text snippet"""
         for page_data in self.pages:
             for block in page_data['text_blocks']:
                 if text_snippet.lower() in block['text'].lower():
@@ -248,12 +211,7 @@ class DocumentProcessor:
         return None
 
     def export_images_for_gemini(self) -> List[Dict]:
-        """
-        Export images in format suitable for Gemini Vision API
-
-        Returns:
-            List of image data dicts
-        """
+        """Export images in format suitable for Gemini Vision API"""
         return [{
             'mime_type': f'image/{img["format"]}',
             'data': img['base64']

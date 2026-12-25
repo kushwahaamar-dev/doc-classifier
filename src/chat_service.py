@@ -32,21 +32,11 @@ class DocumentChatService:
         self.audit_logger = AuditLogger()
 
     def _get_document_context(self, document_id: str) -> Optional[Dict]:
-        """
-        Retrieve document content and classification context
-
-        Args:
-            document_id: Document identifier
-
-        Returns:
-            Document context dict or None
-        """
-        # Get classification record
+        """Retrieve document content and classification context"""
         classification = self.audit_logger.get_classification(document_id)
         if not classification:
             return None
 
-        # Find and read the PDF file
         file_name = classification['file_name']
         file_path = Config.UPLOAD_DIR / file_name
 
@@ -65,7 +55,6 @@ class DocumentChatService:
                 _text_cache.move_to_end(key)
 
         if text_content is None:
-            # Extract text from PDF
             try:
                 processor = DocumentProcessor(str(file_path))
                 doc_data = processor.process()
@@ -98,15 +87,7 @@ class DocumentChatService:
         }
 
     def _build_system_prompt(self, document_context: Dict) -> str:
-        """
-        Build system prompt with document context
-
-        Args:
-            document_context: Document context dict
-
-        Returns:
-            System prompt string
-        """
+        """Build system prompt with document context"""
         prompt = f"""You are a helpful AI assistant that answers questions about classified documents.
 
 Document Information:
@@ -131,22 +112,10 @@ Instructions:
 
     def chat(self, message: str, document_id: Optional[str] = None,
              session_id: Optional[str] = None) -> Dict:
-        """
-        Process a chat message
-
-        Args:
-            message: User message
-            document_id: Optional document ID for context
-            session_id: Optional session ID for conversation history
-
-        Returns:
-            Chat response dict
-        """
-        # Generate session ID if not provided
+        """Process a chat message"""
         if not session_id:
             session_id = str(uuid.uuid4())
 
-        # Log user message
         self.audit_logger.log_chat_message(
             session_id=session_id,
             role='user',
@@ -154,7 +123,6 @@ Instructions:
             document_id=document_id
         )
 
-        # Get document context if document_id provided
         context_info = None
         if document_id:
             document_context = self._get_document_context(document_id)
@@ -164,10 +132,8 @@ Instructions:
                 context_info = f"Document: {document_context['file_name']}"
                 response_text = self._query_with_context(message, document_context, session_id)
         else:
-            # General query without specific document
             response_text = self._query_general(message, session_id)
 
-        # Log assistant response
         self.audit_logger.log_chat_message(
             session_id=session_id,
             role='assistant',
@@ -184,25 +150,12 @@ Instructions:
         }
 
     def _query_with_context(self, message: str, document_context: Dict, session_id: str) -> str:
-        """
-        Query with document context
-
-        Args:
-            message: User message
-            document_context: Document context
-            session_id: Session ID
-
-        Returns:
-            Response text
-        """
+        """Query with document context"""
         try:
-            # Build system prompt with document context
             system_prompt = self._build_system_prompt(document_context)
 
-            # Get recent chat history for this session
             chat_history = self.audit_logger.get_chat_history(session_id, limit=10)
 
-            # Build conversation history
             conversation_parts = [system_prompt]
 
             # Add recent history (exclude the last user message as we'll add it fresh)
@@ -212,10 +165,8 @@ Instructions:
                 elif msg['role'] == 'assistant':
                     conversation_parts.append(f"Assistant: {msg['message']}")
 
-            # Add current user message
             conversation_parts.append(f"User: {message}")
 
-            # Generate response
             full_prompt = "\n\n".join(conversation_parts)
             response = self.model.generate_content(full_prompt)
 
@@ -226,16 +177,7 @@ Instructions:
             return f"I encountered an error processing your question: {str(e)}"
 
     def _query_general(self, message: str, session_id: str) -> str:
-        """
-        Query without specific document context
-
-        Args:
-            message: User message
-            session_id: Session ID
-
-        Returns:
-            Response text
-        """
+        """Query without specific document context"""
         try:
             # Check if user is asking about available documents
             if any(keyword in message.lower() for keyword in ['documents', 'files', 'what do you have', 'list', 'show', 'available']):
@@ -246,10 +188,8 @@ Instructions:
             if any(keyword in message.lower() for keyword in question_keywords):
                 return self._suggest_document_selection()
 
-            # Get recent chat history
             chat_history = self.audit_logger.get_chat_history(session_id, limit=10)
 
-            # Build conversation
             conversation_parts = [
                 "You are a helpful AI assistant for a document classification system. "
                 "You can answer questions about documents that have been uploaded and classified. "
@@ -274,12 +214,7 @@ Instructions:
             return f"I encountered an error: {str(e)}"
 
     def _suggest_document_selection(self) -> str:
-        """
-        Suggest user to select a document
-
-        Returns:
-            Suggestion message
-        """
+        """Suggest user to select a document"""
         classifications = self.audit_logger.get_all_classifications(limit=5)
 
         if not classifications:
@@ -299,12 +234,7 @@ Instructions:
                 + ("\n• *...and more*" if len(classifications) > 3 else ""))
 
     def _list_available_documents(self) -> str:
-        """
-        List available documents in the system
-
-        Returns:
-            Formatted list of documents
-        """
+        """List available documents in the system"""
         classifications = self.audit_logger.get_all_classifications(limit=20)
 
         if not classifications:
@@ -323,13 +253,5 @@ Instructions:
         return "\n".join(doc_list)
 
     def get_session_history(self, session_id: str) -> List[Dict]:
-        """
-        Get chat history for a session
-
-        Args:
-            session_id: Session ID
-
-        Returns:
-            List of messages
-        """
+        """Get chat history for a session"""
         return self.audit_logger.get_chat_history(session_id)

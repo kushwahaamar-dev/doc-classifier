@@ -523,14 +523,12 @@ const progressBar = document.getElementById('progressBar');
 const progressFill = document.getElementById('progressFill');
 const resultSection = document.getElementById('resultSection');
 
-// File input change
 fileInput.addEventListener('change', function() {
     if (this.files.length > 0) {
         uploadFile(this.files[0]);
     }
 });
 
-// Drag and drop
 uploadSection.addEventListener('dragover', function(e) {
     e.preventDefault();
     this.classList.add('dragging');
@@ -557,7 +555,6 @@ function uploadFile(file) {
     const formData = new FormData();
     formData.append('file', file);
 
-    // Show progress
     uploadSection.style.display = 'none';
     progressBar.style.display = 'block';
     document.getElementById('progressText').style.display = 'block';
@@ -580,7 +577,6 @@ function uploadFile(file) {
         return response.json();
     })
     .then(data => {
-        // Check if response contains an error
         if (data.error) {
             throw new Error(data.error);
         }
@@ -601,10 +597,8 @@ function uploadFile(file) {
 }
 
 function displayResult(data) {
-    // Show result section
     resultSection.style.display = 'block';
 
-    // Populate fields
     document.getElementById('documentId').textContent = data.document_id;
 
     const classificationBadge = document.getElementById('classification');
@@ -632,11 +626,9 @@ function displayResult(data) {
         explorerLink.style.display = 'inline-block';
     }
 
-    // Scroll to result
     resultSection.scrollIntoView({ behavior: 'smooth' });
 }
 
-// Chat functionality
 let currentDocumentId = null;
 let currentDocumentName = null;
 let chatSessionId = null;
@@ -646,7 +638,6 @@ function generateSessionId() {
     return 'session_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
 }
 
-// Load available documents for selection
 async function loadDocumentSelector() {
     const modal = document.getElementById('documentSelectorModal');
     const documentList = document.getElementById('documentList');
@@ -664,7 +655,6 @@ async function loadDocumentSelector() {
             return;
         }
 
-        // Build document list
         let html = '';
         documents.forEach(doc => {
             const isSelected = currentDocumentId === doc.document_id;
@@ -711,21 +701,16 @@ function selectDocument(documentId, documentName) {
     currentDocumentId = documentId;
     currentDocumentName = documentName;
 
-    // Update context display
     document.getElementById('documentContext').style.display = 'block';
     document.getElementById('currentDocName').textContent = documentName;
     document.getElementById('currentDocId').textContent = documentId.substring(0, 32) + '...';
 
-    // Update chat placeholder
     document.getElementById('chatInput').placeholder = `Ask a question about "${documentName}"...`;
 
-    // Close selector
     closeDocumentSelector();
 
-    // Add system message to chat
     addMessageToChat('assistant', `📄 Now discussing: **${documentName}**. What would you like to know about this document?`);
 
-    // Focus on chat input
     document.getElementById('chatInput').focus();
 }
 
@@ -745,44 +730,28 @@ function sendMessage() {
 
     if (!message) return;
 
-    // Check if asking about documents in general
-    const isGeneralQuery = !currentDocumentId && (
-        message.toLowerCase().includes('document') ||
-        message.toLowerCase().includes('file') ||
-        message.toLowerCase().includes('what') ||
-        message.toLowerCase().includes('list') ||
-        message.toLowerCase().includes('show')
-    );
-
-    // Generate session ID if not exists
     if (!chatSessionId) {
         chatSessionId = generateSessionId();
     }
 
-    // Add user message to chat
     addMessageToChat('user', message);
 
-    // Clear input and disable send button
     input.value = '';
     const sendBtn = document.getElementById('sendBtn');
     sendBtn.disabled = true;
 
-    // Show typing indicator
     document.getElementById('typingIndicator').style.display = 'block';
     scrollChatToBottom();
 
-    // Prepare request body
     const requestBody = {
         message: message,
         session_id: chatSessionId
     };
 
-    // Only add document_id if one is selected
     if (currentDocumentId) {
         requestBody.document_id = currentDocumentId;
     }
 
-    // Send to API
     fetch('/api/chat', {
         method: 'POST',
         headers: {
@@ -792,21 +761,16 @@ function sendMessage() {
     })
     .then(response => response.json())
     .then(data => {
-        // Hide typing indicator
         document.getElementById('typingIndicator').style.display = 'none';
 
-        // Add assistant response with enhanced formatting
         addMessageToChat('assistant', data.message, data.context_used);
 
-        // Update session ID if provided
         if (data.session_id) {
             chatSessionId = data.session_id;
         }
 
-        // Re-enable send button
         sendBtn.disabled = false;
 
-        // Focus input
         input.focus();
     })
     .catch(error => {
@@ -822,18 +786,13 @@ function addMessageToChat(role, message, hasContext) {
     const messageDiv = document.createElement('div');
     messageDiv.className = 'chat-message ' + role;
 
-    // Enhanced formatting for assistant messages
     if (role === 'assistant') {
-        // Convert markdown-style bold
         message = message.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
 
-        // Convert bullet points
         message = message.replace(/^• /gm, '&nbsp;&nbsp;• ');
 
-        // Convert line breaks
         message = message.replace(/\n/g, '<br>');
 
-        // Add context indicator if applicable
         if (hasContext && currentDocumentName) {
             message = `<div style="font-size: 0.75rem; opacity: 0.8; margin-bottom: 0.5rem;">📄 Context: ${currentDocumentName}</div>` + message;
         }
@@ -843,7 +802,6 @@ function addMessageToChat(role, message, hasContext) {
         messageDiv.textContent = message;
     }
 
-    // Insert before typing indicator
     const typingIndicator = document.getElementById('typingIndicator');
     chatMessages.insertBefore(messageDiv, typingIndicator);
 

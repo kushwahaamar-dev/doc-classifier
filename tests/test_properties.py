@@ -1,12 +1,5 @@
 """
 Hypothesis property-based tests for doc-classifier.
-
-Git history note:
-    `git log` contains 0 bug-fix commits (7 commits total: initial import,
-    README/.env cleanup, and CI/pytest setup). These property tests encode
-    the core compliance, security, and data-integrity invariants discovered
-    by auditing and formally verifying the classifier, HITL router, audit
-    logger, policy RAG, and content safety validator.
 """
 import json
 import os
@@ -58,10 +51,6 @@ def _make_stub_classifier(
     clf._check_sensitive = _sens
     return clf
 
-
-# ---------------------------------------------------------------------------
-# 1. Classification routing, priority order & fail-closed invariants
-# ---------------------------------------------------------------------------
 
 
 @given(
@@ -117,10 +106,6 @@ def test_classifier_fails_closed_on_check_error(err_safety, err_conf, err_sens, 
     assert res["final_category"] in VALID_CATEGORIES
     assert res["confidence_score"] == 0.0
 
-
-# ---------------------------------------------------------------------------
-# 2. Confidence calibration & HITL escalation threshold invariants
-# ---------------------------------------------------------------------------
 
 
 @given(
@@ -210,10 +195,6 @@ def test_enhanced_hitl_decision_never_violates_safety_or_threshold(
             assert has_consensus is True
 
 
-# ---------------------------------------------------------------------------
-# 3. SQLite AuditLogger integrity & append-only monotonicity
-# ---------------------------------------------------------------------------
-
 
 @given(
     ops=st.lists(
@@ -295,10 +276,6 @@ def test_audit_logger_append_only_and_statistics_consistency(ops):
             logger.close()
 
 
-# ---------------------------------------------------------------------------
-# 4. Audit hash determinism & mutation sensitivity
-# ---------------------------------------------------------------------------
-
 
 @given(
     doc_id=DOC_ID_ST,
@@ -330,10 +307,6 @@ def test_audit_hash_is_deterministic_and_sensitive(doc_id, cat, conf, reasoning,
     assert trail.create_audit_hash(mutated) != h1
 
 
-# ---------------------------------------------------------------------------
-# 5. PolicyRAG retrieval & cache invalidation invariants
-# ---------------------------------------------------------------------------
-
 
 def test_policy_rag_priority_order_and_cache_invalidation(tmp_path):
     # Copy policy files into isolated tmp dir
@@ -360,10 +333,6 @@ def test_policy_rag_priority_order_and_cache_invalidation(tmp_path):
     assert "Updated unsafe policy description for invalidation test" in ctx3
     assert ctx3 != ctx1
 
-
-# ---------------------------------------------------------------------------
-# 6. ContentSafetyValidator fast path vs naive regex reference equivalence
-# ---------------------------------------------------------------------------
 
 
 @given(
@@ -394,10 +363,6 @@ def test_content_safety_fast_check_matches_regex_reference(words, sep):
     assert fast["flagged"] == bool(expected_cats)
     assert fast["categories"] == expected_cats
 
-
-# ---------------------------------------------------------------------------
-# 7. AccuracyTracker persistence reload round-trip
-# ---------------------------------------------------------------------------
 
 
 @given(

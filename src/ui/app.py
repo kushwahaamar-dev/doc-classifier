@@ -68,48 +68,20 @@ def upload_file():
         print(f"Processing uploaded file: {filename}")
         print(f"{'='*80}\n")
 
-        # Step 1: Document processing
-        try:
-            print("Step 1: Processing document...")
-            processor = DocumentProcessor(filepath)
-            document_data = processor.process()
-            document_data['file_name'] = filename
-            print("✓ Document processing complete")
-        except Exception as e:
-            print(f"✗ Document processing failed: {e}")
-            raise
+        processor = DocumentProcessor(filepath)
+        document_data = processor.process()
+        document_data['file_name'] = filename
 
-        # Step 2: Classification
-        try:
-            print("Step 2: Classifying document...")
-            classification_result = classifier.classify(document_data)
-            classification_result['file_name'] = filename
-            print("✓ Classification complete")
-        except Exception as e:
-            print(f"✗ Classification failed: {e}")
-            raise
+        classification_result = classifier.classify(document_data)
+        classification_result['file_name'] = filename
 
-        # Step 3: Blockchain audit
-        try:
-            print("Step 3: Recording to blockchain...")
-            blockchain_record = blockchain.record_to_blockchain(classification_result)
-            print("✓ Blockchain recording complete")
-        except Exception as e:
-            print(f"✗ Blockchain recording failed: {e}")
-            raise
+        blockchain_record = blockchain.record_to_blockchain(classification_result)
 
-        # Step 5: Log to database
-        try:
-            print("Step 5: Logging to database...")
-            processing_time = time.time() - start_time
-            audit_logger.log_classification(
-                classification_result,
-                processing_time,
-                blockchain_record)
-            print("✓ Database logging complete")
-        except Exception as e:
-            print(f"✗ Database logging failed: {e}")
-            raise
+        processing_time = time.time() - start_time
+        audit_logger.log_classification(
+            classification_result,
+            processing_time,
+            blockchain_record)
 
         # Prepare response
         response = {

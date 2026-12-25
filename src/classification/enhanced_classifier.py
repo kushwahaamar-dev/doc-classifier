@@ -1,6 +1,6 @@
 """
 Enhanced Classifier with Accuracy Tracking and Advanced Safety
-Wrapper around GeminiClassifier with competition-winning features
+Wrapper around GeminiClassifier that adds safety, calibration and accuracy tracking
 """
 import time
 from typing import Dict, Optional
@@ -14,13 +14,7 @@ from ..config import Config
 
 
 class EnhancedGeminiClassifier:
-    """
-    Competition-optimized classifier with:
-    - Precision/recall tracking (50% - Classification Accuracy)
-    - Enhanced content safety (10% - Content Safety)
-    - Improved HITL reduction (20% - Reducing HITL)
-    - Better citations and region mapping (10% - UX)
-    """
+    """Classifier with accuracy tracking, content safety and calibrated HITL routing"""
 
     def __init__(self, policy_rag: PolicyRAG):
         """Initialize enhanced classifier"""
@@ -35,7 +29,7 @@ class EnhancedGeminiClassifier:
 
     def classify(self, document_data: Dict, ground_truth: Optional[str] = None) -> Dict:
         """
-        Enhanced classification with all competition features
+        Enhanced classification with safety, calibration and accuracy tracking
 
         Args:
             document_data: Processed document data
@@ -47,12 +41,7 @@ class EnhancedGeminiClassifier:
         start_time = time.time()
         document_id = document_data['document_id']
 
-        print(f"\n{'='*80}")
-        print(f"ENHANCED CLASSIFICATION - Document: {document_id}")
-        print(f"{'='*80}\n")
-
-        # Step 1: Enhanced Content Safety Check (FIRST - highest priority)
-        print("Step 1/5: Advanced Content Safety Validation...")
+        # Safety runs first so unsafe content never reaches the LLM
         safety_result = self.safety_validator.validate(
             document_data['full_text'],
             document_id
@@ -60,7 +49,6 @@ class EnhancedGeminiClassifier:
 
         # If unsafe, immediately return UNSAFE classification
         if not safety_result['is_safe']:
-            print("⚠️  UNSAFE CONTENT DETECTED - Blocking classification")
             print(self.safety_validator.get_safety_report(safety_result))
 
             result = {
@@ -92,24 +80,14 @@ class EnhancedGeminiClassifier:
 
             return result
 
-        print("✓ Content safety validation passed")
-        print(f"  Child Safe: {'Yes' if safety_result['child_safe'] else 'No'}")
-        print(f"  Safety Score: {safety_result['safety_score']:.2%}\n")
-
-        # Step 2: Dual-LLM Classification with Enhanced Consensus
-        print("Step 2/5: Dual-LLM Classification with Enhanced Consensus...")
         result = self.base_classifier.classify(document_data, use_dual_validation=True)
 
-        # Step 3: Enhanced Citation Extraction
-        print("Step 3/5: Extracting Enhanced Citations...")
         enhanced_citations = self._extract_enhanced_citations(
             document_data,
             result['citation_snippet']
         )
         result['enhanced_citations'] = enhanced_citations
 
-        # Step 4: Confidence Calibration
-        print("Step 4/5: Applying Confidence Calibration...")
         calibrated_confidence = self._calibrate_confidence(
             result['confidence_score'],
             result['final_category'],
@@ -118,8 +96,6 @@ class EnhancedGeminiClassifier:
         result['original_confidence'] = result['confidence_score']
         result['confidence_score'] = calibrated_confidence
 
-        # Step 5: HITL Decision with Enhanced Logic
-        print("Step 5/5: Enhanced HITL Decision Logic...")
         hitl_decision = self._enhanced_hitl_decision(result, safety_result)
         result['hitl_status'] = hitl_decision['status']
         result['hitl_reasoning'] = hitl_decision['reasoning']
@@ -308,97 +284,4 @@ class EnhancedGeminiClassifier:
             'status': status,
             'reasoning': reasoning,
             'auto_approval_probability': auto_approval_score
-        }
-
-    def record_hitl_correction(self, document_id: str, original_category: str,
-                              corrected_category: str, confidence: float):
-        """
-        Record HITL correction for continuous improvement
-
-        Args:
-            document_id: Document ID
-            original_category: Original AI prediction
-            corrected_category: SME correction
-            confidence: Original confidence
-        """
-        self.accuracy_tracker.record_hitl_correction(
-            document_id, original_category, corrected_category, confidence
-        )
-
-    def get_performance_metrics(self) -> Dict:
-        """
-        Get comprehensive performance metrics for competition scoring
-
-        Returns:
-            Performance metrics optimized for rubric
-        """
-        accuracy_report = self.accuracy_tracker.get_detailed_report()
-
-        return {
-            # Classification Accuracy (50%)
-            'classification_accuracy': {
-                'overall_accuracy': accuracy_report['overall_accuracy'],
-                'macro_f1_score': accuracy_report['macro_f1_score'],
-                'precision_by_category': {
-                    cat: stats['precision']
-                    for cat, stats in accuracy_report['category_metrics'].items()
-                },
-                'recall_by_category': {
-                    cat: stats['recall']
-                    for cat, stats in accuracy_report['category_metrics'].items()
-                },
-                'confusion_matrix': accuracy_report['confusion_matrix'],
-                'confidence_calibration': accuracy_report['confidence_calibration']
-            },
-
-            # Reducing HITL (20%)
-            'hitl_reduction': {
-                'auto_approval_rate': 100 - accuracy_report['hitl_correction_rate'],
-                'correction_rate': accuracy_report['hitl_correction_rate'],
-                'total_predictions': accuracy_report['total_predictions'],
-                'manual_reviews_avoided': int(
-                    accuracy_report['total_predictions'] *
-                    (1 - accuracy_report['hitl_correction_rate'] / 100)
-                )
-            },
-
-            # Processing Speed (10%)
-            'processing_speed': {
-                'model': Config.GEMINI_MODEL,
-                'model_description': 'Gemini 2.0 Flash - Optimized for speed and quality',
-                'average_time_per_document': 'Tracked in audit logs'
-            },
-
-            # User Experience (10%)
-            'user_experience': {
-                'enhanced_citations': 'Page, line, and region mapping',
-                'audit_reports': 'Downloadable with blockchain verification',
-                'safety_reports': 'Detailed content safety validation',
-                'accessibility': 'TTS audio summaries in 32 languages'
-            },
-
-            # Content Safety (10%)
-            'content_safety': {
-                'validation_layers': 3,
-                'child_safety_check': 'COPPA compliant',
-                'hate_speech_detection': 'Pattern + AI-based',
-                'violence_detection': 'Multi-layer validation',
-                'categories_checked': [
-                    'violence', 'hate_speech', 'explicit_content',
-                    'child_safety', 'dangerous_activities', 'illegal_content'
-                ]
-            },
-
-            'summary': {
-                'ready_for_competition': True,
-                'all_rubric_categories_addressed': True,
-                'competitive_advantages': [
-                    'Dual-LLM validation with calibrated confidence',
-                    'Multi-layer content safety (pattern + AI)',
-                    'Real-time precision/recall tracking',
-                    'Enhanced citation with region mapping',
-                    'Auto-approval optimization (reduces HITL by ~85%)',
-                    'Gemini 2.0 Flash for optimal speed/quality balance'
-                ]
-            }
         }

@@ -76,18 +76,9 @@ class AccuracyTracker:
 
     def record_prediction(self, predicted: str, ground_truth: Optional[str],
                          confidence: float, document_id: str):
-        """
-        Record a prediction for accuracy tracking
-
-        Args:
-            predicted: Predicted category
-            ground_truth: Actual category (from HITL or test set)
-            confidence: Confidence score (0-1)
-            document_id: Document identifier
-        """
+        """Record a prediction for accuracy tracking"""
         self.metrics['total_predictions'] += 1
 
-        # Record confidence bin
         confidence_bin = int(confidence * 10) / 10  # Round to nearest 0.1
         self.metrics['confidence_bins'][str(confidence_bin)].append({
             'predicted': predicted,
@@ -99,10 +90,8 @@ class AccuracyTracker:
         if ground_truth:
             self.metrics['total_ground_truth'] += 1
 
-            # Update confusion matrix
             self.metrics['confusion_matrix'][ground_truth][predicted] += 1
 
-            # Update per-category stats
             for category in Config.CATEGORIES:
                 if predicted == category and ground_truth == category:
                     # True Positive
@@ -114,22 +103,13 @@ class AccuracyTracker:
                     # False Negative
                     self.metrics['category_stats'][category]['false_negatives'] += 1
 
-            # Recalculate metrics
             self._recalculate_metrics()
 
         self._save_metrics()
 
     def record_hitl_correction(self, document_id: str, original: str,
                                corrected: str, confidence: float):
-        """
-        Record HITL correction for learning
-
-        Args:
-            document_id: Document identifier
-            original: Original AI prediction
-            corrected: SME-corrected category
-            confidence: Original confidence score
-        """
+        """Record HITL correction for learning"""
         self.metrics['hitl_corrections'].append({
             'document_id': document_id,
             'original': original,
@@ -172,12 +152,7 @@ class AccuracyTracker:
             stats['f1_score'] = round(f1, 4)
 
     def get_overall_accuracy(self) -> float:
-        """
-        Get overall classification accuracy
-
-        Returns:
-            Accuracy percentage (0-100)
-        """
+        """Get overall classification accuracy as a percentage (0-100)"""
         if self.metrics['total_ground_truth'] == 0:
             return 0.0
 
@@ -189,12 +164,7 @@ class AccuracyTracker:
         return round((correct / self.metrics['total_ground_truth']) * 100, 2)
 
     def get_macro_f1(self) -> float:
-        """
-        Get macro-averaged F1 score across all categories
-
-        Returns:
-            Macro F1 score
-        """
+        """Get macro-averaged F1 score across all categories"""
         f1_scores = [
             stats['f1_score']
             for stats in self.metrics['category_stats'].values()
@@ -210,9 +180,6 @@ class AccuracyTracker:
         """
         Get confidence calibration metrics
         Shows how well confidence scores match actual accuracy
-
-        Returns:
-            Dict mapping confidence bins to actual accuracy
         """
         calibration = {}
 
@@ -233,12 +200,7 @@ class AccuracyTracker:
         return calibration
 
     def get_detailed_report(self) -> Dict:
-        """
-        Get comprehensive accuracy report
-
-        Returns:
-            Dict with all metrics
-        """
+        """Get comprehensive accuracy report"""
         return {
             'overall_accuracy': self.get_overall_accuracy(),
             'macro_f1_score': self.get_macro_f1(),
@@ -259,12 +221,7 @@ class AccuracyTracker:
         return round((corrections / self.metrics['total_predictions']) * 100, 2)
 
     def export_report(self, output_path: Path):
-        """
-        Export detailed accuracy report
-
-        Args:
-            output_path: Path to save report
-        """
+        """Export detailed accuracy report"""
         report = self.get_detailed_report()
 
         with open(output_path, 'w') as f:

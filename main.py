@@ -14,22 +14,5 @@ sys.path.insert(0, str(Path(__file__).parent / 'src'))
 from src.ui.app import run_server
 
 if __name__ == '__main__':
-    print("""
-    ╔══════════════════════════════════════════════════════════════╗
-    ║                                                              ║
-    ║        GEMINI DOCUMENT CLASSIFIER                            ║
-    ║        Max Winning Project Implementation                    ║
-    ║                                                              ║
-    ║  Features:                                                   ║
-    ║  • Gemini 2.0 Flash for AI Classification                    ║
-    ║  • RAG (Policy Knowledge Base) + CAG (Document Caching)      ║
-    ║  • Dual-Layer Validation with Consensus Logic                ║
-    ║  • Solana Blockchain for Immutable Audit Trails              ║
-    ║  • SQLite Audit Logging                                      ║
-    ║  • Web UI with HITL Feedback Loop                            ║
-    ║                                                              ║
-    ╚══════════════════════════════════════════════════════════════╝
-    """)
-
-    # Run Flask server (using port 5001 to avoid macOS AirPlay on 5000)
+    # Run Flask server (using port 5005 to avoid macOS AirPlay on 5000)
     run_server(host='0.0.0.0', port=5005, debug=True)

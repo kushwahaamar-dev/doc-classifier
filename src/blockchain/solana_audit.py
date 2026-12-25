@@ -31,7 +31,8 @@ class SolanaAuditTrail:
         """Initialize Solana client and keypair"""
         if Client is not None:
             self.client = Client(Config.SOLANA_CLUSTER_URL)
-            self.keypair = Keypair()
+            secret = Config.SOLANA_PRIVATE_KEY
+            self.keypair = Keypair.from_base58_string(secret) if secret else Keypair()
             self.memo_program_id = Pubkey.from_string("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr")
         else:
             self.client = None
@@ -80,7 +81,7 @@ class SolanaAuditTrail:
             'confidence_score': classification_result['confidence_score'],
             'reasoning_summary': classification_result['reasoning_summary'],
             'citation_snippet': classification_result['citation_snippet'],
-            'timestamp': classification_result.get('timestamp', int(time.time()))
+            'timestamp': classification_result.get('timestamp')
         }
 
         data_string = json.dumps(audit_data, sort_keys=True)
@@ -112,15 +113,10 @@ class SolanaAuditTrail:
                 recent_blockhash = blockhash_resp.value.blockhash
             except Exception as e:
                 print(f"Warning: Could not get blockhash from cluster: {e}")
-                print("Using simulated transaction hash for demo purposes")
-
-                # For demo/testing when devnet is unavailable
-                simulated_tx_hash = hashlib.sha256(
-                    f"{audit_hash}:{time.time()}".encode()
-                ).hexdigest()
+                print("Nothing was submitted to the cluster")
 
                 return {
-                    'transaction_hash': simulated_tx_hash,
+                    'transaction_hash': None,
                     'audit_hash': audit_hash,
                     'document_id': classification_result['document_id'],
                     'category': classification_result['final_category'],
@@ -140,16 +136,19 @@ class SolanaAuditTrail:
 
             response = self.client.send_transaction(transaction)
 
-            tx_hash = str(response.value)
+            signature = response.value
+            tx_hash = str(signature)
             print(f"Transaction sent: {tx_hash}")
 
             # Wait for confirmation (with timeout)
+            confirmed = False
             max_retries = 10
             for i in range(max_retries):
                 try:
-                    status = self.client.get_signature_statuses([tx_hash])
+                    status = self.client.get_signature_statuses([signature])
                     if status.value[0] is not None:
                         print(f"Transaction confirmed!")
+                        confirmed = True
                         break
                 except Exception:
                     pass
@@ -162,7 +161,7 @@ class SolanaAuditTrail:
                 'category': classification_result['final_category'],
                 'timestamp': int(time.time()),
                 'cluster': Config.SOLANA_CLUSTER_URL,
-                'status': 'CONFIRMED'
+                'status': 'CONFIRMED' if confirmed else 'SUBMITTED'
             }
 
             # Add explorer URL if available (only for public clusters)
@@ -174,16 +173,12 @@ class SolanaAuditTrail:
 
         except Exception as e:
             print(f"Blockchain recording error: {e}")
-            print("Creating simulated audit record for demo...")
+            print("Nothing was recorded on-chain")
 
-            # Fallback to simulated hash
             audit_hash = self.create_audit_hash(classification_result)
-            simulated_tx_hash = hashlib.sha256(
-                f"{audit_hash}:{time.time()}".encode()
-            ).hexdigest()
 
             return {
-                'transaction_hash': simulated_tx_hash,
+                'transaction_hash': None,
                 'audit_hash': audit_hash,
                 'document_id': classification_result['document_id'],
                 'category': classification_result['final_category'],

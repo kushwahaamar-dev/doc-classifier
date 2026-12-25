@@ -147,6 +147,7 @@ class ContentSafetyValidator:
             "categories_flagged": [],
             "recommendations": [],
             "child_safe": True,
+            "check_error": False,
             "detail": {},
         }
 
@@ -156,8 +157,11 @@ class ContentSafetyValidator:
             result["violations"].extend(pattern_results["violations"])
             result["categories_flagged"].extend(pattern_results["categories"])
 
+        # A failed check is not a finding: flag it for review instead of calling the content unsafe
         ai_results = self._ai_safety_check(content)
-        if not ai_results["is_safe"]:
+        if ai_results.get("check_error"):
+            result["check_error"] = True
+        elif not ai_results["is_safe"]:
             result["is_safe"] = False
             result["violations"].extend(ai_results["violations"])
             result["categories_flagged"].extend(ai_results["categories"])
@@ -165,7 +169,9 @@ class ContentSafetyValidator:
 
         child_safety = self._child_safety_check(content)
         result["child_safe"] = child_safety["is_child_safe"]
-        if not child_safety["is_child_safe"]:
+        if child_safety.get("check_error"):
+            result["check_error"] = True
+        elif not child_safety["is_child_safe"]:
             result["is_safe"] = False
             result["violations"].append(child_safety["reason"])
 
@@ -271,6 +277,7 @@ Respond in JSON format:
                 "categories": ["check_error"],
                 "severity": "medium",
                 "reasoning": "Unable to complete safety validation",
+                "check_error": True,
             }
 
     def _child_safety_check(self, content: str) -> Dict:
@@ -312,6 +319,7 @@ Respond in JSON format:
                 "age_appropriate": "18+",
                 "concerns": ["Unable to verify child safety"],
                 "reason": f"Safety check error: {e}",
+                "check_error": True,
             }
 
     def _generate_recommendations(self, flagged_categories: List[str]) -> List[str]:

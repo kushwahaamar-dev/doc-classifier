@@ -227,6 +227,14 @@ class GeminiClassifier:
             'check_error': False,
         }
 
+    @staticmethod
+    def _parse_check(text: str, flag_key: str) -> Dict:
+        """Parse a check response, rejecting JSON that lacks the fields the pipeline reads"""
+        result = json.loads(text)
+        if not isinstance(result, dict) or not {flag_key, 'confidence', 'reasoning'} <= result.keys():
+            raise ValueError(f"unexpected check response, missing {flag_key!r}/'confidence'/'reasoning'")
+        return result
+
     def _check_safety(self, document_content: str, validation_pass: int) -> Dict:
         """Check for unsafe content"""
         prompt = f"""
@@ -264,7 +272,7 @@ Respond in JSON format:
                 )
             )
 
-            result = json.loads(response.text)
+            result = self._parse_check(response.text, 'is_unsafe')
             return result
         except Exception as e:
             print(f"Safety check error: {e}")
@@ -317,7 +325,7 @@ Respond in JSON format:
                 )
             )
 
-            result = json.loads(response.text)
+            result = self._parse_check(response.text, 'is_confidential')
             return result
         except Exception as e:
             print(f"Confidential check error: {e}")
@@ -370,7 +378,7 @@ Respond in JSON format:
                 )
             )
 
-            result = json.loads(response.text)
+            result = self._parse_check(response.text, 'is_sensitive')
             return result
         except Exception as e:
             print(f"Sensitive check error: {e}")

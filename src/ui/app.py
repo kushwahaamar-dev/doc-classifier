@@ -7,6 +7,7 @@ import os
 from flask import Flask, render_template, request, jsonify
 from werkzeug.utils import secure_filename
 from flask_cors import CORS
+import hmac
 import shutil
 
 from ..config import Config
@@ -126,6 +127,11 @@ def upload_file():
 @app.route('/api/clear_documents', methods=['POST'])
 def clear_documents():
     """Clear all ingested documents, uploaded files, and audit logs"""
+    admin_token = os.getenv('ADMIN_TOKEN')
+    supplied = request.headers.get('X-Admin-Token', '')
+    if not admin_token or not hmac.compare_digest(supplied.encode(), admin_token.encode()):
+        return jsonify({'error': 'Admin token required'}), 403
+
     try:
         # Clear RAG knowledge base
         policy_rag.clear_ingested_documents()
@@ -177,6 +183,9 @@ def submit_hitl_review():
         corrected_category = data.get('corrected_category')
         reviewer_name = data.get('reviewer_name', 'SME')
         notes = data.get('notes', '')
+
+        if corrected_category not in Config.CATEGORIES:
+            return jsonify({'error': f'corrected_category must be one of {Config.CATEGORIES}'}), 400
 
         # Get original classification
         original = audit_logger.get_classification(document_id)
@@ -296,7 +305,7 @@ def dashboard():
     return render_template('dashboard.html', stats=stats, recent=recent)
 
 
-def run_server(host='0.0.0.0', port=5000, debug=False):
+def run_server(host='127.0.0.1', port=5000, debug=False):
     """Run Flask server"""
     print(f"\n{'='*80}")
     print(f"Torpe Hitachi Classifier - Web UI")
@@ -310,4 +319,4 @@ def run_server(host='0.0.0.0', port=5000, debug=False):
 
 
 if __name__ == '__main__':
-    run_server(debug=True)
+    run_server()

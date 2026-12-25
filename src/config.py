@@ -19,6 +19,8 @@ class Config:
     # API Keys
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
     SOLANA_CLUSTER_URL = os.getenv("SOLANA_CLUSTER_URL", "https://api.devnet.solana.com")
+    # Base58 secret key of a funded fee-payer account; without it nothing can be sent on-chain
+    SOLANA_PRIVATE_KEY = os.getenv("SOLANA_PRIVATE_KEY")
 
     # Model Configuration
     GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash-exp")

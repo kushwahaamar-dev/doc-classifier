@@ -93,6 +93,7 @@ class EnhancedGeminiClassifier:
             result['final_category'],
             result.get('validation_consensus', False)
         )
+        result['check_error'] = bool(result.get('check_error') or safety_result.get('check_error'))
         result['original_confidence'] = result['confidence_score']
         result['confidence_score'] = calibrated_confidence
 
@@ -190,11 +191,13 @@ class EnhancedGeminiClassifier:
         """
         # Get category-specific metrics
         category_stats = self.accuracy_tracker.metrics['category_stats'].get(category, {})
-        precision = category_stats.get('precision', 0.5)
+        calibrated = raw_confidence
 
-        # Calibration formula
+        # Calibration formula, only once the category has scored predictions.
         # If model says 90% but category precision is only 70%, adjust down
-        calibrated = raw_confidence * (0.7 + 0.3 * precision)
+        if category_stats.get('true_positives', 0) + category_stats.get('false_positives', 0) > 0:
+            precision = category_stats.get('precision', 0.0)
+            calibrated = raw_confidence * (0.7 + 0.3 * precision)
 
         # Bonus for consensus
         if has_consensus:

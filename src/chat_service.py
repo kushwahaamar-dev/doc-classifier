@@ -2,6 +2,7 @@
 Document Chat Service
 Enables natural language queries about classified documents
 """
+import re
 import threading
 import uuid
 from collections import OrderedDict
@@ -176,16 +177,22 @@ Instructions:
             print(f"Chat error: {e}")
             return f"I encountered an error processing your question: {str(e)}"
 
+    @staticmethod
+    def _has_keyword(text: str, keywords: List[str]) -> bool:
+        """Whole-word match, so 'specialist' does not trigger 'list'"""
+        return any(re.search(rf'\b{re.escape(keyword)}\b', text) for keyword in keywords)
+
     def _query_general(self, message: str, session_id: str) -> str:
         """Query without specific document context"""
         try:
             # Check if user is asking about available documents
-            if any(keyword in message.lower() for keyword in ['documents', 'files', 'what do you have', 'list', 'show', 'available']):
+            lowered = message.lower()
+            if self._has_keyword(lowered, ['documents', 'files', 'what do you have', 'list', 'show', 'available']):
                 return self._list_available_documents()
 
             # Check if user is asking a question that needs a document
             question_keywords = ['what', 'how', 'why', 'when', 'where', 'who', 'contains', 'about', 'explain', 'describe', 'summarize', 'summary']
-            if any(keyword in message.lower() for keyword in question_keywords):
+            if self._has_keyword(lowered, question_keywords):
                 return self._suggest_document_selection()
 
             chat_history = self.audit_logger.get_chat_history(session_id, limit=10)

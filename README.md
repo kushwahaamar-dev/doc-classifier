@@ -113,7 +113,13 @@ The `.env` file is already configured with your API keys:
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
 SOLANA_CLUSTER_URL=https://api.devnet.solana.com
+SOLANA_PRIVATE_KEY=base58_secret_key_of_a_funded_devnet_account
+ADMIN_TOKEN=choose_a_long_random_value
 ```
+
+Without `SOLANA_PRIVATE_KEY` no transaction can be paid for, so audit records have no transaction hash and the status is `SIMULATED`.
+
+`ADMIN_TOKEN` guards the "clear all documents" action. While it is unset, that endpoint refuses every request. The server listens on 127.0.0.1 only and runs with the Flask debugger off.
 
 **Note:** In production, use environment variables or secure secret management instead of committing API keys.
 

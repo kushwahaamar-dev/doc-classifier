@@ -149,6 +149,7 @@ def test_dual_and_single_hitl_escalation_soundness(cat1, cat2, conf1, conf2, use
 @settings(max_examples=100)
 def test_confidence_calibration_bounds_and_monotonicity(raw_conf, precision, has_consensus, category):
     enh = EnhancedGeminiClassifier(PolicyRAG())
+    enh.accuracy_tracker.metrics["category_stats"][category]["true_positives"] = 1
     enh.accuracy_tracker.metrics["category_stats"][category]["precision"] = precision
     cal = enh._calibrate_confidence(raw_conf, category, has_consensus)
     assert 0.0 <= cal <= 1.0
@@ -390,3 +391,67 @@ def test_accuracy_tracker_reload_roundtrip(preds):
             assert report["total_with_ground_truth"] == len(preds)
             assert 0.0 <= report["overall_accuracy"] <= 100.0
             assert 0.0 <= report["macro_f1_score"] <= 1.0
+
+
+def test_dual_pass_public_consensus_is_auto_approved():
+    checks = (
+        {"is_unsafe": False, "confidence": 0.99, "reasoning": "r", "citation": "c"},
+        {"is_confidential": False, "confidence": 0.99, "reasoning": "r", "citation": "c"},
+        {"is_sensitive": False, "confidence": 0.99, "reasoning": "r", "citation": "c"},
+    )
+    clf = _make_stub_classifier(checks, checks)
+    res = clf.classify({"document_id": "d-ok", "cached_content": "body"}, use_dual_validation=True)
+    assert res["hitl_status"] == "AUTO_APPROVED"
+
+
+def test_calibration_leaves_confidence_alone_without_history():
+    with tempfile.TemporaryDirectory() as tmp:
+        with patch.object(Config, "BASE_DIR", Path(tmp)):
+            enh = EnhancedGeminiClassifier(PolicyRAG())
+            assert enh._calibrate_confidence(0.95, "PUBLIC", False) == 0.95
+            assert enh._calibrate_confidence(0.95, "PUBLIC", True) >= Config.CONFIDENCE_THRESHOLD
+
+
+@pytest.mark.parametrize("payload", ["{}", "[]", '{"is_unsafe": false}', "null"])
+def test_check_with_malformed_json_fails_closed(payload):
+    clf = GeminiClassifier(PolicyRAG())
+
+    class FakeModel:
+        def generate_content(self, *_args, **_kwargs):
+            return type("R", (), {"text": payload})()
+
+    clf.model = FakeModel()
+    for check in (clf._check_safety, clf._check_confidential, clf._check_sensitive):
+        res = check("body", 1)
+        assert res["error"] is True
+        assert res["confidence"] == 0.0
+
+
+def test_safety_check_failure_is_not_reported_as_unsafe():
+    validator = ContentSafetyValidator()
+    validator.model = None
+    res = validator.validate("A plain quarterly update about the cafeteria menu.", "d-safe")
+    assert res["check_error"] is True
+    assert res["is_safe"] is True
+    assert res["violations"] == []
+
+
+def test_audit_hash_without_timestamp_is_reproducible():
+    trail = SolanaAuditTrail()
+    payload = {
+        "document_id": "d1",
+        "final_category": "PUBLIC",
+        "confidence_score": 0.9,
+        "reasoning_summary": "r",
+        "citation_snippet": "c",
+    }
+    with patch("time.time", side_effect=[1000.0, 2000.0]):
+        assert trail.create_audit_hash(payload) == trail.create_audit_hash(payload)
+
+
+def test_chat_keywords_match_whole_words_only():
+    from src.chat_service import DocumentChatService
+
+    assert DocumentChatService._has_keyword("please list them", ["list"])
+    assert not DocumentChatService._has_keyword("is the specialist available?", ["list", "show"])
+    assert not DocumentChatService._has_keyword("showing results", ["show", "how"])

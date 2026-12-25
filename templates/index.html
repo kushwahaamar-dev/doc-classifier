@@ -613,7 +613,7 @@ function displayResult(data) {
     hitlBadge.textContent = data.hitl_status;
     hitlBadge.className = 'badge ' + (data.hitl_status === 'AUTO_APPROVED' ? 'badge-auto' : 'badge-review');
 
-    document.getElementById('txHash').textContent = data.blockchain.tx_hash.substring(0, 32) + '...';
+    document.getElementById('txHash').textContent = data.blockchain.tx_hash ? data.blockchain.tx_hash.substring(0, 32) + '...' : 'not submitted';
     document.getElementById('auditHash').textContent = data.blockchain.audit_hash.substring(0, 32) + '...';
 
     const statusBadge = document.getElementById('blockchainStatus');
@@ -626,6 +626,9 @@ function displayResult(data) {
         explorerLink.style.display = 'inline-block';
     }
 
+    setDocumentContext(data.document_id, data.file_name);
+    addMessageToChat('assistant', `📄 Document uploaded and classified! I'm ready to answer questions about **${data.file_name}**. You can ask me about its content, classification, or any specific details.`);
+
     resultSection.scrollIntoView({ behavior: 'smooth' });
 }
 
@@ -633,6 +636,17 @@ let currentDocumentId = null;
 let currentDocumentName = null;
 let chatSessionId = null;
 let availableDocuments = [];
+
+function setDocumentContext(documentId, documentName) {
+    currentDocumentId = documentId;
+    currentDocumentName = documentName;
+
+    document.getElementById('documentContext').style.display = 'block';
+    document.getElementById('currentDocName').textContent = documentName;
+    document.getElementById('currentDocId').textContent = documentId.substring(0, 32) + '...';
+
+    document.getElementById('chatInput').placeholder = `Ask a question about "${documentName}"...`;
+}
 
 function generateSessionId() {
     return 'session_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
@@ -698,14 +712,7 @@ function closeDocumentSelector() {
 }
 
 function selectDocument(documentId, documentName) {
-    currentDocumentId = documentId;
-    currentDocumentName = documentName;
-
-    document.getElementById('documentContext').style.display = 'block';
-    document.getElementById('currentDocName').textContent = documentName;
-    document.getElementById('currentDocId').textContent = documentId.substring(0, 32) + '...';
-
-    document.getElementById('chatInput').placeholder = `Ask a question about "${documentName}"...`;
+    setDocumentContext(documentId, documentName);
 
     closeDocumentSelector();
 
@@ -781,12 +788,19 @@ function sendMessage() {
     });
 }
 
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
 function addMessageToChat(role, message, hasContext) {
     const chatMessages = document.getElementById('chatMessages');
     const messageDiv = document.createElement('div');
     messageDiv.className = 'chat-message ' + role;
 
     if (role === 'assistant') {
+        message = escapeHtml(message);
         message = message.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
 
         message = message.replace(/^• /gm, '&nbsp;&nbsp;• ');
@@ -794,7 +808,7 @@ function addMessageToChat(role, message, hasContext) {
         message = message.replace(/\n/g, '<br>');
 
         if (hasContext && currentDocumentName) {
-            message = `<div style="font-size: 0.75rem; opacity: 0.8; margin-bottom: 0.5rem;">📄 Context: ${currentDocumentName}</div>` + message;
+            message = `<div style="font-size: 0.75rem; opacity: 0.8; margin-bottom: 0.5rem;">📄 Context: ${escapeHtml(currentDocumentName)}</div>` + message;
         }
 
         messageDiv.innerHTML = message;
@@ -813,33 +827,15 @@ function scrollChatToBottom() {
     chatMessages.scrollTop = chatMessages.scrollHeight;
 }
 
-// Update displayResult to set current document ID
-const originalDisplayResult = displayResult;
-displayResult = function(data) {
-    originalDisplayResult(data);
-
-    // Automatically set the uploaded document as the chat context
-    currentDocumentId = data.document_id;
-    currentDocumentName = data.file_name;
-
-    // Update context display
-    document.getElementById('documentContext').style.display = 'block';
-    document.getElementById('currentDocName').textContent = data.file_name;
-    document.getElementById('currentDocId').textContent = data.document_id.substring(0, 32) + '...';
-
-    // Update chat placeholder
-    document.getElementById('chatInput').placeholder = `Ask a question about "${data.file_name}"...`;
-
-    // Add welcome message for new document
-    addMessageToChat('assistant', `📄 Document uploaded and classified! I'm ready to answer questions about **${data.file_name}**. You can ask me about its content, classification, or any specific details.`);
-};
-
 function clearAllDocuments() {
     if (confirm('Are you sure you want to clear all ingested documents, uploaded files, and audit logs? This action cannot be undone.')) {
+        const adminToken = prompt('Enter the admin token to confirm:');
+        if (!adminToken) return;
         fetch('/api/clear_documents', {
             method: 'POST',
             headers: {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                'X-Admin-Token': adminToken
             }
         })
         .then(response => response.json())

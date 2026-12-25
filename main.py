@@ -15,4 +15,4 @@ from src.ui.app import run_server
 
 if __name__ == '__main__':
     # Run Flask server (using port 5005 to avoid macOS AirPlay on 5000)
-    run_server(host='0.0.0.0', port=5005, debug=True)
+    run_server(host='127.0.0.1', port=5005)
